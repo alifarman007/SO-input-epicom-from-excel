@@ -1,0 +1,1 @@
+# walmart-so needs no third-party package: it reads the .xlsx with the Python standard library.

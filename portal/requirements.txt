@@ -1,0 +1,8 @@
+# Run from this folder: ..\.venv\Scripts\python -m pip install -r requirements.txt
+fastapi==0.166.0
+uvicorn==0.56.0
+python-multipart==0.0.34
+-e ../amazon
+-e ../dunnes
+-e ../walmart
+-e .

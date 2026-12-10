@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "walmart-so"
+dynamic = ["version"]
+description = "Order lines (source, style, colour, size, delivery date, quantity) from a Walmart AEX Excel file, as JSON"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[project.scripts]
+walmart-so = "walmart_so.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "walmart_so._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

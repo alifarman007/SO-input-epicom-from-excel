@@ -1,0 +1,135 @@
+"""Shared test data: the sample files (a test is skipped when one is missing), small synthetic
+workbooks built with openpyxl, and test clients. Import the helpers with ``from conftest import ...``."""
+
+from __future__ import annotations
+
+import io
+import os
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+from so_portal.app import create_app
+from so_portal.config import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+STATIC = ROOT / "portal" / "src" / "so_portal" / "static"
+AMAZON_ORDER = ROOT / "amazon" / "data" / "input" / "EPJ56-Nov_25_2026_1_2_1.xlsx"
+AMAZON_MASTER_FILE = ROOT / "amazon" / "data" / "masters" / "Amazon ASIN Master Data 12-10.xlsx"
+DUNNES_ORDER = ROOT / "dunnes" / "data" / "input" / "Dunnes_order_commit_file.xlsx"
+WALMART_3250 = ROOT / "walmart" / "input" / ("FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD "
+                                             "10 27 2026 Final.xlsx")
+WALMART_2517 = ROOT / "walmart" / "input" / "FL 2517 - WA CARGO SKIRT - EPIC DESIGNERS LTD 6 23 2026.xlsx"
+WALMART_LOCK = WALMART_3250.with_name("~$" + WALMART_3250.name)
+
+COMMIT_SHEET = "Vendor Central Excel Output"
+COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
+MASTER_HEADER = ["Model number", "Color Name", "Size", "C-ASIN"]
+MASTER_ROWS = [["ST100", "Black", "M", "B0TEST0001"], ["ST100", "Black", "L", "B0TEST0002"],
+               ["ST200", "Navy", "S", "B0TEST0003"]]
+DAY = datetime(2027, 1, 5)
+OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def sample(path: Path) -> Path:
+    """The sample file, or skip the test when it is not there."""
+    if not path.is_file():
+        pytest.skip(f"sample file missing: {path}")
+    return path
+
+
+def workbook(sheets: dict[str, list[list[Any]]]) -> bytes:
+    """An .xlsx with these sheets (name -> rows), as bytes."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, rows in sheets.items():
+        sheet = wb.create_sheet(name)
+        for row in rows:
+            sheet.append(row)
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def zip_bytes(entries: dict[str, str]) -> bytes:
+    """A ZIP archive with these entries (name -> text)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in entries.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def amazon_commit(rows: list[list[Any]] | None = None) -> bytes:
+    """A small Amazon Order Commit workbook: 10 x B0TEST0001 and 5 x B0TEST0002 on DAY."""
+    rows = rows if rows is not None else [["B0TEST0001", "ST100", 10, DAY], ["B0TEST0002", "ST100", 5, DAY]]
+    return workbook({"Intro": [["Amazon"]], COMMIT_SHEET: [COMMIT_HEADER, *rows]})
+
+
+def write_master(folder: Path, rows: list[list[Any]] = MASTER_ROWS, *, mtime: float | None = None) -> Path:
+    """folder/master.xlsx with an 'ASIN Data' sheet like the real master data."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "master.xlsx"
+    path.write_bytes(workbook({"Sheet1": [["Row Labels"]], "ASIN Data": [MASTER_HEADER, *rows]}))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def upload(client: TestClient, data: bytes | Path, name: str | None = None, customer: str | None = "auto",
+           **kwargs: Any):
+    """POST /api/extract with one file (a path or bytes) and the customer field (None: no field)."""
+    if isinstance(data, Path):
+        name, data = name or data.name, data.read_bytes()
+    form = {} if customer is None else {"customer": customer}
+    return client.post("/api/extract", files={"file": (name or "upload.xlsx", data)}, data=form, **kwargs)
+
+
+def error_of(response, status: int, code: str) -> dict[str, Any]:
+    """The error envelope of the response, after checking its shape, status and code."""
+    assert response.status_code == status, response.text
+    body = response.json()
+    assert list(body) == ["status", "error", "customer", "file"], body
+    assert list(body["error"]) == ["code", "message", "hint", "id"], body
+    assert body["status"] == "ERROR" and body["error"]["code"] == code, body
+    assert body["error"]["message"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    if code != "INTERNAL_ERROR":
+        assert body["error"]["id"] is None
+    return body
+
+
+@pytest.fixture(scope="session")
+def client() -> Iterator[TestClient]:
+    """The portal with the default settings (the real Amazon master data), started once."""
+    with TestClient(create_app(Settings())) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def make_client() -> Iterator[Callable[..., TestClient]]:
+    """make_client(**settings) -> a started TestClient of a portal with these settings."""
+    clients: list[TestClient] = []
+
+    def make(*, raise_server_exceptions: bool = True, **settings: Any) -> TestClient:
+        test_client = TestClient(create_app(Settings(**settings)), raise_server_exceptions=raise_server_exceptions)
+        test_client.__enter__()
+        clients.append(test_client)
+        return test_client
+
+    yield make
+    for test_client in clients:
+        test_client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def amazon_client(make_client, tmp_path) -> TestClient:
+    """A portal whose Amazon master data is the small synthetic one (fast)."""
+    write_master(tmp_path / "masters")
+    return make_client(amazon_master=tmp_path / "masters")

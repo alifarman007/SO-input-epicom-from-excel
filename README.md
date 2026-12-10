@@ -1,0 +1,12 @@
+# SO input builders
+
+One folder per customer; each is a self-contained project (code, data, tests).
+
+| Folder | Customer |
+|---|---|
+| [amazon/](amazon/) | Amazon (Order Commit file → quantity per style / colour / size / delivery date JSON) |
+| [dunnes/](dunnes/) | Dunnes (Order Commit file → quantity per PO / style / colour / size JSON) |
+| [walmart/](walmart/) | Walmart (AEX file → quantity per source / style / colour / size / delivery date JSON) |
+| [portal/](portal/) | Portal: web page + API over the three extractors |
+
+Shared virtual environment: `.venv/` at this level. Run a customer's commands from inside its folder, e.g. `cd amazon`.

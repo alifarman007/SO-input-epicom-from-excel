@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SO Portal</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f55d1'/%3E%3Crect x='8' y='9' width='16' height='3' rx='1.5' fill='white'/%3E%3Crect x='8' y='14.5' width='16' height='3' rx='1.5' fill='white' fill-opacity='.75'/%3E%3Crect x='8' y='20' width='10' height='3' rx='1.5' fill='white' fill-opacity='.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" width="36" height="36" aria-hidden="true" focusable="false">
+        <rect width="32" height="32" rx="8" class="mark-bg"/>
+        <rect x="8" y="9" width="16" height="3" rx="1.5" class="mark-line"/>
+        <rect x="8" y="14.5" width="16" height="3" rx="1.5" class="mark-line" fill-opacity=".75"/>
+        <rect x="8" y="20" width="10" height="3" rx="1.5" class="mark-line" fill-opacity=".5"/>
+      </svg>
+      <div>
+        <h1>SO Portal</h1>
+        <p class="sub">Customer order Excel → order lines (JSON) for the ERP</p>
+      </div>
+    </div>
+    <div class="tools">
+      <span class="health" id="health" data-state="checking" title="Checking the portal server…">
+        <span class="dot" aria-hidden="true"></span><span id="health-text">Checking server…</span>
+      </span>
+      <details class="api" id="api">
+        <summary class="btn">API</summary>
+        <div class="api-panel">
+          <h2>API for the ERP and scripts</h2>
+          <p><span class="method">POST</span> <code id="api-url">/api/extract</code> <span class="muted">multipart/form-data</span></p>
+          <dl class="api-fields">
+            <dt><code>file</code></dt><dd>The order workbook (required).</dd>
+            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code> or <code>walmart</code>.</dd>
+          </dl>
+          <pre class="code" id="api-curl">curl -F "file=@order.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract</pre>
+          <p class="muted small">In Windows PowerShell type <code>curl.exe</code> instead of <code>curl</code>.</p>
+          <p>HTTP 200 returns the same JSON as this page: <code>status</code>, <code>message</code>, <code>orders</code> (style, colour, size, delivery_date, quantity), <code>totals</code>, <code>errors</code>, <code>warnings</code>.</p>
+          <p class="api-rule">Import into the ERP only when <code>status</code> is <code>"PASS"</code>.</p>
+          <p>Any other HTTP status returns <code>{"status": "ERROR", "error": {"code", "message", "hint", "id"}}</code>.</p>
+          <p><a href="/docs" target="_blank" rel="noopener">Interactive API docs (/docs)</a> <span class="muted">· needs internet for its scripts</span></p>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <main>
+    <section class="card upload" id="upload" aria-label="Upload an order file">
+      <fieldset class="field" id="customer-set">
+        <legend class="label">Customer</legend>
+        <div class="seg" id="customer-options"></div>
+        <p class="hint" id="customer-hint">The customer is recognised from the sheet names.</p>
+      </fieldset>
+
+      <div class="drop" id="drop" role="button" tabindex="0" aria-disabled="false">
+        <svg class="drop-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+          <path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="drop-title">Drop the Excel file here, or <span class="link">click to choose</span></span>
+        <span class="drop-types" id="drop-types">.xlsx · .xlsm · .xlsb · .xls · .ods · up to 50 MB</span>
+      </div>
+      <input type="file" id="file-input" hidden>
+
+      <div class="file-row" id="file-row" hidden>
+        <div class="file-meta">
+          <span class="file-name" id="file-name"></span>
+          <span class="file-size" id="file-size"></span>
+        </div>
+        <div class="file-actions">
+          <button type="button" class="btn" id="run-again">Run again</button>
+          <button type="button" class="btn btn-stop" id="cancel" hidden>Cancel</button>
+        </div>
+        <p class="file-note" id="file-note" hidden></p>
+        <div class="busy" id="busy" hidden>
+          <div class="busy-line"><span id="busy-text">Uploading… 0%</span><span class="muted" id="busy-hint"></span></div>
+          <div class="bar" id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><span class="bar-fill" id="bar-fill"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="result-area" id="result-area" aria-label="Result">
+      <div class="banner" id="banner" role="status" aria-live="polite"></div>
+      <div id="result">
+        <div class="empty">
+          <p class="empty-title">No file yet</p>
+          <p>Drop a customer order Excel file above. Its order lines (style, colour, size, delivery date, quantity) and the JSON for the ERP appear here.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">Files are processed in memory and never stored.</footer>
+</div>
+</body>
+</html>
