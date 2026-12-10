@@ -1,4 +1,5 @@
-"""The web app: the page (GET / and /static/*), GET /api/health, GET /api/customers, POST /api/extract.
+"""The web app: the page (GET / and /static/*), GET /api/health, GET /api/customers, POST /api/extract,
+GET /api/file-numbers.
 
 Every non-200 response is the error envelope (see PortalError.envelope). Uploads are read into
 memory, checked, handed to the customer's extractor in a worker thread, and never saved.
@@ -34,6 +35,7 @@ from .customers import (CUSTOMERS, Registry, check_format, check_second_file, ch
                         one_file_only, parse_customer)
 from .detect import inspect_workbook
 from .errors import PortalError, internal_error, is_error
+from .file_numbers import choose_buyer, fetch_file_numbers
 
 log = logging.getLogger("so_portal")
 
@@ -55,6 +57,11 @@ _ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, BAD_REQUEST", 413: 
                 503: "MASTER_DATA_ERROR"}
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {status: {"description": f"{codes}. {_ENVELOPE}"}
                                                     for status, codes in _ERROR_CODES.items()}
+FILE_LIST_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"description": f"BAD_REQUEST, INVALID_CUSTOMER. {_ENVELOPE}"},
+    502: {"description": f"FILE_LIST_ERROR: the CIMS file list service failed (not reachable, no answer in time, "
+                         f"refused, statusCode 1001, or not a file list). {_ENVELOPE}"},
+    500: {"description": f"INTERNAL_ERROR. {_ENVELOPE}"}}
 
 
 class JSONResponse(StarletteJSONResponse):
@@ -362,6 +369,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.scope[LOG_KEY] = {**known, "result": body.get("status"), "lines": totals.get("lines"),
                                   "units": totals.get("quantity")}
         return response
+
+    @app.get("/api/file-numbers", summary="The buyer's active file numbers (to assign the order lines to)",
+             responses=FILE_LIST_RESPONSES)
+    async def file_numbers(
+        customer: str | None = Query(None, description="amazon, dunnes, walmart or uniqlo: asks for that "
+                                                       "customer's buyer (Amazon, Dunnes, Walmart, Uniqlo)"),
+        buyer: str | None = Query(None, description="Optional: the buyer name to ask for instead, e.g. GU"),
+    ) -> JSONResponse:
+        """200: `{"customer", "buyer", "count", "file_numbers": ["EPVN-01867", ...]}`, read from the CIMS
+        service GetBuyerWiseActiveFileList (nothing is saved). On the page every order line is assigned to
+        one of these file numbers. 502 FILE_LIST_ERROR when the service fails."""
+        chosen, name = choose_buyer(customer, buyer)                       # BAD_REQUEST, INVALID_CUSTOMER
+        started = time.perf_counter()
+        try:
+            numbers = await run_in_threadpool(fetch_file_numbers, name, settings, chosen)   # FILE_LIST_ERROR
+        except PortalError as exc:
+            log.warning("file-numbers customer=%s buyer=%r result=%s time=%.2fs: %s", chosen, name, exc.code,
+                        time.perf_counter() - started, exc.message)
+            raise
+        log.info("file-numbers customer=%s buyer=%r result=OK count=%d time=%.2fs", chosen, name, len(numbers),
+                 time.perf_counter() - started)
+        return JSONResponse({"customer": chosen, "buyer": name, "count": len(numbers), "file_numbers": numbers})
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
     return app

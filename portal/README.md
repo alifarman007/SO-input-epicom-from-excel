@@ -17,6 +17,18 @@ the API returns the same JSON. **Files are processed in memory and never saved**
 after the answer is sent. (While an upload over 1 MB is being received, the web framework buffers it
 in a temporary file, which is deleted as soon as the request ends.)
 
+**File numbers.** Every order line must belong to one of the buyer's file numbers (e.g. `EPVN-01867`).
+This is done by hand on the page: the card "File numbers" above the order lines loads the buyer's
+active file numbers from CIMS (through the portal server, see `GET /api/file-numbers`). The user selects
+lines (click a line; Shift+click a range; the box in the table header selects every line the filter
+shows, also the ones not on screen yet), chooses a file number (type a part of it, ↑ ↓ Enter) and
+presses **Assign** (or Enter again). **Remove file no** takes it away; **Undo** reverses the last step.
+The switch *All / Without file no / With file no* and the filter (it also searches the file numbers)
+help to find the lines still open; a bar shows how many lines have one. The JSON tab, **Copy JSON** and
+**Download JSON** give the report with `"file_no"` on every order line (`null` = not assigned yet).
+Assignments live only in the page: the page asks before a new file, another customer, Run again or
+closing the page would lose file numbers that were not copied or downloaded.
+
 ## Setup
 
 From this folder (`portal/`), with the shared virtual environment one level up:
@@ -44,6 +56,7 @@ from the internet). `python -m so_portal` works too. Stop with Ctrl+C.
 | GET | `/api/health` | 200 always: `status` "ok", or "degraded" when the Amazon master data cannot be loaded |
 | GET | `/api/customers` | 200: the customers, the file each sends, accepted extensions, `max_upload_mb` |
 | POST | `/api/extract` | multipart/form-data: `file` (the workbook) + `file2` (Uniqlo only) + `customer` (optional) |
+| GET | `/api/file-numbers` | `?customer=amazon` (or `?buyer=...`): 200 `{customer, buyer, count, file_numbers}`, the buyer's active file numbers from CIMS |
 
 `customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart` or `uniqlo`; case and
 spaces are ignored. It may also be a query parameter (`/api/extract?customer=walmart`); the form field wins.
@@ -100,6 +113,38 @@ missing or wrong: see `errors`, `validation.failures` and `warnings`. `delivery_
 (often for Dunnes, whose file may have no date; some Walmart lines). Each extractor's README
 describes its fields.
 
+`/api/extract` itself never has file numbers: they are assigned on the page, whose JSON adds
+`"file_no"` as the last key of every order line.
+
+### GET /api/file-numbers: the buyer's active file numbers
+
+```powershell
+curl.exe "http://127.0.0.1:8000/api/file-numbers?customer=amazon"
+curl.exe "http://127.0.0.1:8000/api/file-numbers?customer=uniqlo&buyer=GU"
+```
+
+```json
+{"customer": "amazon", "buyer": "Amazon", "count": 2, "file_numbers": ["EPVN-01867", "EPVN-01868"]}
+```
+
+The portal server asks the CIMS service `GetBuyerWiseActiveFileList` (POST `{"buyer": "Amazon"}`,
+success = `statusCode` 1002, failure = 1001 with `StatusMessage`) and returns its `fileNo` values,
+each once, in the service's order. Nothing is saved. The buyer name sent for each customer:
+
+| `customer` | buyer sent |
+|---|---|
+| `amazon` | Amazon |
+| `dunnes` | Dunnes |
+| `walmart` | Walmart |
+| `uniqlo` | Uniqlo |
+
+`buyer=` sends another name instead (e.g. `GU`); the page has the same field (Buyer + Reload) and
+remembers it per customer until the page is closed. Errors: `BAD_REQUEST` (neither customer nor
+buyer, or a buyer name over 100 characters), `INVALID_CUSTOMER`, and `FILE_LIST_ERROR` (502) when the
+service cannot be reached, does not answer within 20 s, refuses the request (e.g. HTTP 401: see
+`SO_PORTAL_FILE_API_AUTH`), answers `statusCode` 1001, or answers something that is not a file list.
+The page shows these in the File numbers card; the rest of the page keeps working.
+
 ### Errors
 
 Every other answer (also 404, 405 and 500) is one envelope:
@@ -128,6 +173,7 @@ INTERNAL_ERROR: the same id is in the server log, next to the traceback.
 | `WRONG_CUSTOMER` | 422 | the chosen customer does not match: the sheet names belong to another customer; or Uniqlo's `file2` belongs to another customer |
 | `INVALID_FILE` | 422 | the workbook is damaged, or the extractor cannot use it (its message says why) |
 | `MASTER_DATA_ERROR` | 503 | the Amazon master data cannot be loaded (a server-side problem) |
+| `FILE_LIST_ERROR` | 502 | `/api/file-numbers` only: the CIMS file list service failed (see above) |
 | `INTERNAL_ERROR` | 500 | an unexpected error; send the file and the error `id` to support |
 | `NOT_FOUND` | 404 | unknown address |
 | `METHOD_NOT_ALLOWED` | 405 | wrong method, e.g. GET /api/extract |
@@ -154,6 +200,18 @@ sheet names match another customer; when they match nobody, the chosen extractor
 | `SO_PORTAL_MAX_UPLOAD_MB` | `50` | largest file in MB (1 MB = 1,048,576 bytes); per file, so a Uniqlo upload can be twice this |
 | `SO_PORTAL_AMAZON_MASTER` | `../amazon/data/masters` | the ASIN master data: a file, or a folder (every Excel file in it) |
 | `SO_PORTAL_MAX_JOBS` | `2` | extractions running at the same time; other uploads wait their turn |
+| `SO_PORTAL_FILE_API_URL` | the CIMS `GetBuyerWiseActiveFileList` address | where the file numbers come from |
+| `SO_PORTAL_FILE_API_AUTH` | (none) | the credentials the CIMS service needs (it answers HTTP 401 without them) |
+
+`SO_PORTAL_FILE_API_AUTH` is what Postman sends in its Authorization tab. In Postman click **Code**
+(top right), choose cURL, and copy the value of the `Authorization` header, e.g. `Basic dXNlcjpwYXNz`
+or `Bearer eyJ…`. A whole header line works too (`Authorization: Basic …`, or `X-Api-Key: …` for a
+key in another header). It stays on the server: it is never sent to the page, shown or logged.
+
+```powershell
+$env:SO_PORTAL_FILE_API_AUTH = "Basic dXNlcjpwYXNz"     # this window only; then start so-portal
+setx SO_PORTAL_FILE_API_AUTH "Basic dXNlcjpwYXNz"      # kept for new windows
+```
 
 A wrong value stops the start with a message naming the variable. The Amazon master data is loaded
 at start and reloaded automatically when its files change. If it cannot be loaded, the portal still
@@ -163,13 +221,15 @@ starts: Dunnes and Walmart work, Amazon uploads answer MASTER_DATA_ERROR and `/a
 ## Logs
 
 One line per upload: customer, file, bytes, result (PASS / CHECK FAILED / error code), lines,
-units and time. Unexpected errors are logged with their traceback and error id.
+units and time. One line per file number list: customer, buyer, result (OK / error code), count
+and time. Unexpected errors are logged with their traceback and error id.
 
 ## Folders
 
 ```
 src/so_portal/   app.py (routes, errors, middleware), customers.py (registry, master cache, run),
-                 detect.py (file sniffing, customer detection), config.py, cli.py, static/ (the page)
+                 detect.py (file sniffing, customer detection), file_numbers.py (the CIMS file list),
+                 config.py, cli.py, static/ (the page)
 tests/           pytest; uses the sample files of the four customer folders (skipped when missing)
 ```
 

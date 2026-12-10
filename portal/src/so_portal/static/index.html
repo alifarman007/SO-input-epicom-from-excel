@@ -90,6 +90,7 @@
           <p>HTTP 200 returns the same JSON as this page: <code>status</code>, <code>message</code>, <code>orders</code> (style, colour, size, delivery_date, quantity), <code>totals</code>, <code>errors</code>, <code>warnings</code>.</p>
           <p class="api-rule">Import into the ERP only when <code>status</code> is <code>"PASS"</code>.</p>
           <p>Any other HTTP status returns <code>{"status": "ERROR", "error": {"code", "message", "hint", "id"}}</code>.</p>
+          <p><span class="method">GET</span> <code>/api/file-numbers?customer=amazon</code> <span class="muted">the buyer's active file numbers (from CIMS), to give each order line a file number; <code>buyer=</code> asks for another buyer name</span></p>
           <p><a href="/docs" target="_blank" rel="noopener">Interactive API docs (/docs)</a> <span class="muted">· needs internet for its scripts</span></p>
         </div>
       </details>
@@ -139,7 +140,7 @@
       <div id="result">
         <div class="empty">
           <p class="empty-title">No file yet</p>
-          <p>Drop a customer order Excel file above. Its order lines (style, colour, size, delivery date, quantity) and the JSON for the ERP appear here.</p>
+          <p>Drop a customer order Excel file above. Its order lines (style, colour, size, delivery date, quantity) appear here: give each line a file number, then copy or download the JSON for the ERP.</p>
         </div>
       </div>
     </section>

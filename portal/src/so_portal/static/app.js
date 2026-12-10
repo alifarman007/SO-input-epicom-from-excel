@@ -1,4 +1,5 @@
-/* SO Portal page: upload a customer order Excel file, show the order lines and the JSON.
+/* SO Portal page: upload a customer order Excel file, show the order lines, assign each line to one of
+   the buyer's file numbers, and give the JSON (with file_no on every line).
    Plain JavaScript, no build step, no external requests. Server and file data never go into
    innerHTML: the DOM is built with createElement / textContent only. */
 "use strict";
@@ -6,13 +7,16 @@
 (() => {
   // ---------------------------------------------------------------- settings
 
-  const API = { health: "/api/health", customers: "/api/customers", extract: "/api/extract" };
+  const API = { health: "/api/health", customers: "/api/customers", extract: "/api/extract",
+    fileNumbers: "/api/file-numbers" };
   const PAGE_ROWS = 1000;                  // table rows added per "Show more"
   const MAX_PROBLEMS = 200;                // items listed per problem group
   const COLOUR_LIMIT = 400 * 1024;         // colour the JSON only below this size
   const JSON_CHUNK_LINES = 400;            // JSON lines per block (matches .json-chunk in style.css)
   const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
   const FETCH_TIMEOUT_MS = 8000;
+  const FILE_LIST_TIMEOUT_MS = 30000;      // the server waits up to 20 s for the CIMS file list service
+  const MAX_PICK_OPTIONS = 500;            // file numbers listed at once in the picker (type to narrow)
   const MB = 1024 * 1024;
 
   // Built-in copy of GET /api/customers (default limit 50 MB), used until (or if) that call answers.
@@ -107,7 +111,10 @@
     run: 0,              // run counter: late answers of an older run are ignored
     timer: 0,            // seconds counter while the server reads the workbook
     focusBack: null,     // element to give the focus back to after a run
-    view: null,          // the report on screen (table and JSON state)
+    view: null,          // the report on screen (table, file numbers and JSON state)
+    customer: "",        // the customer of the last run: a cancelled customer change goes back to it
+    fileLists: new Map(), // file numbers loaded in this visit, per "customer|buyer" (Reload asks again)
+    buyers: new Map(),   // per customer: the buyer name the user asked for (when not the default one)
   };
 
   // ---------------------------------------------------------------- customers
@@ -177,9 +184,9 @@
 
   // ---------------------------------------------------------------- server health
 
-  async function getJson(url) {
+  async function getJson(url, timeoutMs = FETCH_TIMEOUT_MS) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" }, signal: ctrl.signal });
       return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) };
@@ -231,6 +238,7 @@
 
   function takeFiles(files, isFolder) {
     if (state.busy || !files.length) return;
+    if (!confirmDiscard()) return;           // keep the file numbers assigned on screen
     let list = files.slice(0, 2);
     // A two-file customer (Uniqlo): a single file is added to the one already chosen.
     if (needsTwo(selectedCustomer()) && files.length === 1 && state.files.length === 1 && !isFolder
@@ -313,6 +321,7 @@
     if (!files.length || state.busy) return;
     const customer = selectedCustomer();
     const runId = ++state.run;
+    state.customer = customer;
     clearResult();
     if (!customer) {
       const names = files.map((f) => `'${f.name}'`).join(" and ");
@@ -515,11 +524,26 @@
     const view = {
       report, orders, cols: columnsFor(orders),
       allUnits: orders.reduce((sum, o) => sum + quantityOf(o), 0),
-      matches: null, matchUnits: 0, query: "", shown: 0, search: null, jsonText: null, jsonShown: false,
+      matches: null, matchUnits: 0, query: "", shown: 0, search: null,
+      // file numbers: fileNo[i] is the file number of orders[i] (null = not assigned yet)
+      fileNo: new Array(orders.length).fill(null),
+      selected: new Uint8Array(orders.length), selectedCount: 0, anchor: -1,
+      show: "all",                 // all | todo (no file number) | done (with a file number)
+      rowEls: new Map(),           // order index -> its <tr>, for the rows on screen
+      assigned: 0, usage: new Map(), // lines with a file number; per file number: {lines, units}
+      picked: null, undo: null,
+      list: { state: "idle", buyer: "", numbers: [], error: null, ticket: 0 },
+      ui: {},
+      // version: +1 per change of the file numbers; JSON text / JSON tab / Copy or Download are at a version
+      version: 0, jsonVersion: -1, jsonText: null, shownVersion: -1, savedVersion: 0,
     };
     state.view = view;
     els.result.replaceChildren(...[factsEl(view), undatedNote(orders), problemsEl(report), tabsEl(view)].filter(Boolean));
     renderRows(view, true);
+    if (orders.length) {
+      updateProgress(view);
+      loadFileNumbers(view, state.buyers.get(String(report.customer || "")) || "", false);
+    }
   }
 
   function factsEl(view) {
@@ -658,34 +682,75 @@
     return String(col.display ? col.display(v) : v);
   }
 
-  function rowEl(order, cols) {
+  /** One table row: a selection box, the line's cells, and its file number (the last column). */
+  function rowEl(view, index) {
+    const order = view.orders[index];
     const tr = document.createElement("tr");
-    for (const col of cols) {
+    tr.dataset.i = String(index);
+    const sel = tr.appendChild(document.createElement("td"));
+    sel.className = "sel";
+    const box = sel.appendChild(document.createElement("input"));
+    box.type = "checkbox";
+    box.checked = view.selected[index] === 1;
+    const what = isObject(order) ? [order.style, order.colour, order.size].filter((v) => v != null && v !== "").join(" ") : "";
+    box.setAttribute("aria-label", `Select line ${nf.format(index + 1)}${what ? `: ${what}` : ""}`);
+    if (box.checked) tr.className = "is-selected";
+    for (const col of view.cols) {
       const td = tr.appendChild(document.createElement("td"));
       if (col.num) td.className = "num";
       const text = isObject(order) ? cellText(col, order) : null;
       if (text != null) td.textContent = text;
       else td.append(Object.assign(document.createElement("span"), { className: "none", textContent: "—" }));
     }
+    const file = tr.appendChild(document.createElement("td"));
+    file.className = "file-cell";
+    setFileCell(file, view.fileNo[index]);
+    view.rowEls.set(index, tr);
     return tr;
   }
 
+  function setFileCell(td, fileNo) {
+    td.replaceChildren(fileNo ? h("span", { className: "file-tag" }, fileNo)
+      : h("span", { className: "none", title: "No file number yet" }, "—"));
+  }
+
   function linesView(view) {
-    const filter = h("input", { type: "search", className: "filter", placeholder: "Filter: style, colour, size, date…",
+    const ui = view.ui;
+    const filter = h("input", { type: "search", className: "filter", placeholder: "Filter: style, colour, size, date, file no…",
       "aria-label": "Filter the order lines", autocomplete: "off", spellcheck: "false" });
     let timer = 0;
     filter.addEventListener("input", () => {
       clearTimeout(timer);
-      timer = setTimeout(() => applyFilter(view, filter.value), 150);
+      timer = setTimeout(() => { view.query = filter.value.trim(); applyFilter(view); }, 150);
+    });
+    ui.filter = filter;
+    // which lines: all, the ones still without a file number, or the ones with one
+    ui.showSeg = h("div", { className: "seg seg-sm", role: "radiogroup", "aria-label": "Lines to show" },
+      [["all", "All"], ["todo", "Without file no"], ["done", "With file no"]].map(([value, label]) =>
+        h("label", { className: "seg-option" },
+          h("input", { type: "radio", name: "show-lines", value, checked: value === view.show }),
+          h("span", { "data-label": label }, label))));
+    ui.showSeg.addEventListener("change", (e) => {
+      if (e.target.name !== "show-lines") return;
+      view.show = e.target.value;
+      applyFilter(view);
     });
     view.caption = h("span", { className: "caption", "aria-live": "polite" });
     view.tbody = h("tbody");
+    view.tbody.addEventListener("click", (e) => onRowClick(view, e));
+    view.tbody.addEventListener("mousedown", (e) => { if (e.shiftKey) e.preventDefault(); }); // Shift+click: no text selection
     view.empty = h("p", { className: "table-empty", hidden: true });
     view.more = h("button", { type: "button", className: "btn more", hidden: true, onclick: () => renderRows(view, false) });
-    const head = h("tr", {}, view.cols.map((c) => h("th", { scope: "col", className: c.num ? "num" : null }, c.label)));
+    ui.headBox = h("input", { type: "checkbox", "aria-label": "Select all lines shown" });
+    ui.headBox.addEventListener("click", () => toggleAllShown(view));
+    const head = h("tr", {}, h("th", { scope: "col", className: "sel" }, ui.headBox),
+      view.cols.map((c) => h("th", { scope: "col", className: c.num ? "num" : null }, c.label)),
+      h("th", { scope: "col", className: "file-cell" }, "File no"));
     view.wrap = h("div", { className: "table-wrap", tabindex: "0", role: "region", "aria-label": "Order lines" },
-      h("table", { className: "grid" }, h("thead", {}, head), view.tbody), view.empty);
-    return [h("div", { className: "lines-tools" }, filter, view.caption), view.wrap, view.more];
+      h("table", { className: "grid grid-select" }, h("thead", {}, head), view.tbody), view.empty);
+    return [view.orders.length ? assignPanel(view) : null,
+      h("div", { className: "lines-tools" }, h("div", { className: "lines-find" }, filter, ui.showSeg), view.caption),
+      view.wrap, view.more];
   }
 
   /** Add the next page of matching rows (or start again when reset). */
@@ -693,13 +758,14 @@
     if (reset) {
       view.shown = 0;
       view.tbody.replaceChildren();
+      view.rowEls.clear();
       view.wrap.scrollTop = 0;
     }
     const total = view.matches ? view.matches.length : view.orders.length;
     const end = Math.min(total, view.shown + PAGE_ROWS);
     const rows = document.createDocumentFragment();
     for (let i = view.shown; i < end; i += 1) {
-      rows.append(rowEl(view.orders[view.matches ? view.matches[i] : i], view.cols));
+      rows.append(rowEl(view, view.matches ? view.matches[i] : i));
     }
     view.tbody.append(rows);
     view.shown = end;
@@ -709,32 +775,48 @@
     if (moreHadFocus && view.more.hidden) view.wrap.focus(); // keep the keyboard focus near the table
     view.more.textContent = `Show ${nf.format(Math.min(PAGE_ROWS, left))} more`;
     view.empty.hidden = total > 0;
-    view.empty.textContent = view.orders.length ? `No lines match “${view.query}”.` : "No order lines in this file.";
+    view.empty.textContent = emptyText(view);
     const units = view.matches ? view.matchUnits : view.allUnits;
     view.caption.textContent = `Showing ${nf.format(end)} of ${plural(total, "line", "lines")} · ${plural(units, "unit", "units")}`
       + (view.matches ? ` · filtered from ${nf.format(view.orders.length)}` : "");
+    updateAssignUi(view);
   }
 
-  /** Case-insensitive filter: every word must appear in one of the line's cells. */
-  function applyFilter(view, value) {
+  function emptyText(view) {
+    if (!view.orders.length) return "No order lines in this file.";
+    if (!view.query) {
+      if (view.show === "todo") return "Every line has a file number.";
+      if (view.show === "done") return "No line has a file number yet.";
+    }
+    const among = { todo: " among the lines without a file number", done: " among the lines with a file number" }[view.show] || "";
+    return `No lines match “${view.query}”${among}.`;
+  }
+
+  /** The filter (every word must appear in one of the line's cells, its file number included; case is
+      ignored) and the All / Without file no / With file no switch. */
+  function applyFilter(view) {
     if (state.view !== view) return;
-    view.query = value.trim();
     const words = view.query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) {
+    if (!words.length && view.show === "all") {
       view.matches = null;
     } else {
-      if (!view.search) view.search = view.orders.map((o) => searchText(o, view.cols));
+      if (words.length && !view.search) view.search = view.orders.map((o) => searchText(o, view.cols));
       const matches = [];
       let units = 0;
-      view.search.forEach((text, i) => {
-        if (words.every((w) => text.includes(w))) {
-          matches.push(i);
-          units += quantityOf(view.orders[i]);
+      for (let i = 0; i < view.orders.length; i += 1) {
+        const fileNo = view.fileNo[i];
+        if ((view.show === "todo" && fileNo) || (view.show === "done" && !fileNo)) continue;
+        if (words.length) {
+          const text = fileNo ? `${view.search[i]}\u0001${fileNo.toLowerCase()}` : view.search[i];
+          if (!words.every((w) => text.includes(w))) continue;
         }
-      });
+        matches.push(i);
+        units += quantityOf(view.orders[i]);
+      }
       view.matches = matches;
       view.matchUnits = units;
     }
+    if (view.anchor >= 0 && view.matches && !view.matches.includes(view.anchor)) view.anchor = -1;
     renderRows(view, true);
   }
 
@@ -750,29 +832,511 @@
     return parts.join("\u0001").toLowerCase(); // the separator keeps a word inside one cell
   }
 
+  // ---------------------------------------------------------------- file numbers: assign each order line to a file
+
+  /** The card above the order lines: the buyer's file numbers, the progress, and Assign / Remove for
+      the lines selected in the table. */
+  function assignPanel(view) {
+    const ui = view.ui;
+    ui.buyer = h("input", { type: "text", id: "buyer-input", className: "input buyer-input", autocomplete: "off",
+      spellcheck: "false", maxlength: "100", placeholder: "Buyer name" });
+    ui.reload = h("button", { type: "button", className: "btn", title: "Load the buyer's active file numbers again",
+      onclick: () => reloadFileNumbers(view) }, "Reload");
+    ui.buyer.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); reloadFileNumbers(view); }
+    });
+    ui.listStatus = h("div", { className: "assign-sub", "aria-live": "polite" });
+    ui.barFill = h("span", { className: "bar-fill" });
+    ui.bar = h("div", { className: "bar assign-bar", role: "progressbar", "aria-label": "Lines with a file number",
+      "aria-valuemin": "0", "aria-valuemax": "100" }, ui.barFill);
+    ui.progress = h("p", { className: "assign-progress-text" });
+    ui.selection = h("p", { className: "assign-selection" });
+    ui.assign = h("button", { type: "button", className: "btn btn-primary", disabled: true,
+      onclick: () => assignSelected(view, view.picked) }, "Assign");
+    ui.remove = h("button", { type: "button", className: "btn", disabled: true,
+      onclick: () => assignSelected(view, null) }, "Remove file no");
+    ui.clear = h("button", { type: "button", className: "btn btn-quiet", disabled: true, onclick: () => {
+      setSelection(view, selectedIndexes(view), false);
+      view.anchor = -1;
+      updateAssignUi(view);
+    } }, "Clear selection");
+    ui.status = h("p", { className: "assign-status", role: "status" });
+    ui.used = h("details", { className: "used", hidden: true });
+    return h("section", { className: "card assign", "aria-labelledby": "assign-title" },
+      h("div", { className: "assign-head" },
+        h("div", { className: "assign-title" }, h("h2", { id: "assign-title" }, "File numbers"), ui.listStatus),
+        h("div", { className: "buyer" }, h("label", { className: "buyer-label", for: "buyer-input" }, "Buyer"),
+          ui.buyer, ui.reload)),
+      h("div", { className: "assign-progress" }, ui.bar, ui.progress),
+      h("div", { className: "assign-row" }, ui.selection,
+        h("div", { className: "assign-actions" }, picker(view), ui.assign, ui.remove, ui.clear)),
+      ui.status, ui.used);
+  }
+
+  // ---- loading the buyer's file numbers (GET /api/file-numbers; the server asks CIMS)
+
+  function reloadFileNumbers(view) {
+    const customer = String(view.report.customer || "");
+    const buyer = view.ui.buyer.value.trim();
+    // remembered for this visit: the next file of this customer asks for the same buyer
+    if (buyer && buyer.toLowerCase() !== String(view.list.defaultBuyer || "").toLowerCase()) state.buyers.set(customer, buyer);
+    else state.buyers.delete(customer);
+    loadFileNumbers(view, buyer, true);
+  }
+
+  /** Load (or take from this visit's cache) the active file numbers for ``buyer`` ("" = the customer's buyer). */
+  async function loadFileNumbers(view, buyer, force) {
+    const list = view.list;
+    const customer = String(view.report.customer || "");
+    const key = `${customer}|${buyer.toLowerCase()}`;
+    const ticket = ++list.ticket;              // a newer request makes this one's answer stale
+    const cached = force ? null : state.fileLists.get(key);
+    if (cached) {
+      Object.assign(list, cached, { state: "ok", error: null });
+      updateListUi(view);
+      return;
+    }
+    Object.assign(list, { state: "loading", error: null });
+    updateListUi(view);
+    const params = new URLSearchParams();
+    if (customer) params.set("customer", customer);
+    if (buyer) params.set("buyer", buyer);
+    let res = null;
+    let timedOut = false;
+    try {
+      res = await getJson(`${API.fileNumbers}?${params}`, FILE_LIST_TIMEOUT_MS);
+    } catch (e) {
+      timedOut = Boolean(e && e.name === "AbortError");
+    }
+    if (state.view !== view || ticket !== list.ticket) return;
+    const data = res && res.data;
+    if (res && res.ok && isObject(data) && Array.isArray(data.file_numbers)) {
+      const numbers = [...new Set(data.file_numbers.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim()))];
+      const entry = { buyer: String(data.buyer || buyer), numbers, defaultBuyer: buyer ? list.defaultBuyer : String(data.buyer || "") };
+      state.fileLists.set(key, entry);
+      Object.assign(list, entry, { state: "ok", error: null });
+    } else if (res && isObject(data) && isObject(data.error)) {
+      const e = data.error;
+      Object.assign(list, { state: "error", numbers: [], error: { code: String(e.code || "ERROR"),
+        message: String(e.message || "The file numbers could not be loaded."), hint: e.hint ? String(e.hint) : "" } });
+    } else {
+      Object.assign(list, { state: "error", numbers: [], error: res
+        ? { code: "UNEXPECTED_RESPONSE", message: `Unexpected response from the portal server (HTTP ${res.status}).`, hint: "Press Reload." }
+        : { code: timedOut ? "TIMEOUT" : "NETWORK_ERROR",
+          message: timedOut ? "The file numbers took too long to load." : "The portal server did not answer.",
+          hint: "Check that the portal server is running, then press Reload." } });
+    }
+    updateListUi(view);
+  }
+
+  function updateListUi(view) {
+    const { ui, list } = view;
+    if (!ui.buyer) return;
+    if (list.state === "ok" && document.activeElement !== ui.buyer) ui.buyer.value = list.buyer;
+    ui.reload.disabled = list.state === "loading";
+    ui.pick.disabled = list.state !== "ok";
+    ui.listStatus.className = "assign-sub";
+    if (list.state === "loading") {
+      ui.listStatus.textContent = `Loading the active file numbers${ui.buyer.value.trim() ? ` of ${ui.buyer.value.trim()}` : ""}…`;
+    } else if (list.state === "ok" && list.numbers.length) {
+      ui.listStatus.textContent = `${plural(list.numbers.length, "active file number", "active file numbers")} of ${list.buyer}`;
+    } else if (list.state === "ok") {
+      ui.listStatus.classList.add("is-warn");
+      ui.listStatus.textContent = `${list.buyer} has no active file number. Check the buyer name and press Reload.`;
+    } else if (list.state === "error") {
+      ui.listStatus.classList.add("is-error");
+      ui.listStatus.replaceChildren(h("span", { className: "badge" }, list.error.code), " ",
+        `The file numbers could not be loaded: ${list.error.message}`,
+        list.error.hint ? h("span", { className: "assign-hint" }, list.error.hint) : ""); // ("" not null: replaceChildren writes "null")
+    }
+    view.picked = matchFileNo(view, ui.pick.value);
+    if (!ui.options.hidden) renderOptions(view);
+    updateAssignUi(view);
+  }
+
+  /** The file number in the list that is exactly this text (case and outer spaces ignored), else null. */
+  function matchFileNo(view, text) {
+    const wanted = String(text || "").trim().toLowerCase();
+    if (!wanted || view.list.state !== "ok") return null;
+    return view.list.numbers.find((n) => n.toLowerCase() === wanted) || null;
+  }
+
+  // ---- the file number picker: a combobox (type to search; ↑ ↓ Enter, or the mouse)
+
+  function picker(view) {
+    const ui = view.ui;
+    ui.pick = h("input", { type: "text", id: "file-pick", className: "input pick-input", role: "combobox",
+      "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": "file-options", "aria-label": "File number",
+      placeholder: "Choose a file no…", autocomplete: "off", spellcheck: "false", disabled: true });
+    ui.options = h("ul", { id: "file-options", className: "pick-list", role: "listbox", "aria-label": "File numbers", hidden: true });
+    ui.pickActive = -1;
+    ui.pickMatches = [];
+    const open = () => {
+      if (ui.pick.disabled) return;
+      renderOptions(view);
+      ui.options.hidden = false;
+      ui.pick.setAttribute("aria-expanded", "true");
+    };
+    const close = () => {
+      ui.options.hidden = true;
+      ui.pick.setAttribute("aria-expanded", "false");
+      ui.pick.removeAttribute("aria-activedescendant");
+      ui.pickActive = -1;
+    };
+    const choose = (fileNo) => {
+      view.picked = fileNo;
+      ui.pick.value = fileNo;
+      close();
+      updateAssignUi(view);
+    };
+    ui.pick.addEventListener("input", () => {
+      view.picked = matchFileNo(view, ui.pick.value);
+      ui.pickActive = -1;
+      open();
+      updateAssignUi(view);
+    });
+    ui.pick.addEventListener("click", () => { if (ui.options.hidden) open(); });
+    ui.pick.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (ui.options.hidden) open();
+        moveActive(view, e.key === "ArrowDown" ? 1 : -1);
+      } else if (e.key === "Enter") {
+        if (!ui.options.hidden) {
+          const shown = ui.pickMatches.slice(0, MAX_PICK_OPTIONS);
+          const fileNo = ui.pickActive >= 0 ? shown[ui.pickActive] : view.picked || (shown.length === 1 ? shown[0] : null);
+          if (fileNo) { e.preventDefault(); choose(fileNo); }
+        } else if (view.picked && view.selectedCount) {
+          e.preventDefault();             // a second Enter assigns the chosen file number
+          assignSelected(view, view.picked);
+        }
+      } else if (e.key === "Escape" && !ui.options.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      } else if (e.key === "Tab") {
+        close();
+      }
+    });
+    ui.pick.addEventListener("blur", () => {
+      close();
+      if (view.picked) ui.pick.value = view.picked;   // as the list writes it
+    });
+    ui.options.addEventListener("mousedown", (e) => e.preventDefault()); // keep the focus in the box
+    ui.options.addEventListener("click", (e) => {
+      const li = e.target.closest("li[data-no]");
+      if (li) choose(li.dataset.no);
+    });
+    return h("div", { className: "pick" }, ui.pick, ui.options);
+  }
+
+  function renderOptions(view) {
+    const ui = view.ui;
+    const list = view.list;
+    if (list.state !== "ok" || !list.numbers.length) {
+      ui.pickMatches = [];
+      ui.options.replaceChildren(h("li", { className: "pick-empty", role: "presentation" },
+        list.state === "loading" ? "Loading the file numbers…" : "No file numbers to choose from."));
+      return;
+    }
+    const typed = ui.pick.value.trim();
+    const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = words.length && !view.picked
+      ? list.numbers.filter((n) => { const low = n.toLowerCase(); return words.every((w) => low.includes(w)); })
+      : list.numbers;                     // empty, or a whole number chosen: the full list to change it
+    ui.pickMatches = matches;
+    const shown = matches.slice(0, MAX_PICK_OPTIONS);
+    if (ui.pickActive >= shown.length) ui.pickActive = shown.length - 1;
+    const items = shown.map((fileNo, k) => {
+      const used = view.usage.get(fileNo);
+      return h("li", { id: `file-opt-${k}`, role: "option", className: "pick-option", "data-no": fileNo,
+        "aria-selected": String(k === ui.pickActive), "data-current": fileNo === view.picked ? "true" : null },
+      h("span", { className: "pick-no" }, fileNo),
+      used ? h("span", { className: "pick-count" }, plural(used.lines, "line", "lines")) : null);
+    });
+    if (!shown.length) items.push(h("li", { className: "pick-empty", role: "presentation" }, `No file number contains “${typed}”.`));
+    if (matches.length > shown.length) {
+      items.push(h("li", { className: "pick-empty", role: "presentation" },
+        `${nf.format(matches.length - shown.length)} more: type more of the number.`));
+    }
+    ui.options.replaceChildren(...items);
+    const current = ui.options.querySelector('[data-current="true"]');
+    if (current && ui.pickActive < 0) current.scrollIntoView({ block: "nearest" });
+  }
+
+  function moveActive(view, step) {
+    const ui = view.ui;
+    const count = Math.min(ui.pickMatches.length, MAX_PICK_OPTIONS);
+    if (!count) return;
+    ui.pickActive = ui.pickActive < 0 ? (step > 0 ? 0 : count - 1) : (ui.pickActive + step + count) % count;
+    for (const li of ui.options.querySelectorAll('[aria-selected="true"]')) li.setAttribute("aria-selected", "false");
+    const li = document.getElementById(`file-opt-${ui.pickActive}`);
+    if (!li) return;
+    li.setAttribute("aria-selected", "true");
+    ui.pick.setAttribute("aria-activedescendant", li.id);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  // ---- selecting lines in the table
+
+  function selectedIndexes(view) {
+    const out = [];
+    for (let i = 0; i < view.selected.length; i += 1) if (view.selected[i]) out.push(i);
+    return out;
+  }
+
+  /** Select (on) or unselect lines; the rows on screen follow. */
+  function setSelection(view, indexes, on) {
+    const flag = on ? 1 : 0;
+    for (const i of indexes) {
+      if (view.selected[i] === flag) continue;
+      view.selected[i] = flag;
+      view.selectedCount += on ? 1 : -1;
+      const tr = view.rowEls.get(i);
+      if (tr) {
+        tr.classList.toggle("is-selected", on);
+        tr.firstChild.firstChild.checked = on;
+      }
+    }
+  }
+
+  /** A click on a row (or its box) selects or unselects it; Shift+click does every row from the last one clicked. */
+  function onRowClick(view, e) {
+    const tr = e.target.closest("tr");
+    if (!tr || tr.parentNode !== view.tbody || tr.dataset.i == null) return;
+    const box = tr.firstChild.firstChild;
+    const onBox = e.target === box;
+    if (!onBox) {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && view.tbody.contains(sel.anchorNode)) return; // the user is selecting text
+    }
+    const index = Number(tr.dataset.i);
+    const on = onBox ? box.checked : !view.selected[index];
+    if (e.shiftKey && view.anchor >= 0 && view.anchor !== index) setSelection(view, rangeOfRows(view, view.anchor, index), on);
+    else setSelection(view, [index], on);
+    view.anchor = index;
+    updateAssignUi(view);
+  }
+
+  /** The lines from a to b (both included), in the order the table shows them. */
+  function rangeOfRows(view, a, b) {
+    const list = view.matches;
+    const pa = list ? list.indexOf(a) : a;
+    const pb = list ? list.indexOf(b) : b;
+    if (pa < 0 || pb < 0) return [b];
+    const out = [];
+    for (let p = Math.min(pa, pb); p <= Math.max(pa, pb); p += 1) out.push(list ? list[p] : p);
+    return out;
+  }
+
+  /** The header box: select every line the filter shows (also the ones not on screen yet), or none of them. */
+  function toggleAllShown(view) {
+    const list = view.matches;
+    const total = list ? list.length : view.orders.length;
+    let inView = view.selectedCount;
+    if (list) { inView = 0; for (const i of list) inView += view.selected[i]; }
+    setSelection(view, list || view.orders.map((_, i) => i), inView < total);
+    view.anchor = -1;
+    updateAssignUi(view);
+  }
+
+  /** Selection summary, buttons, the header box and the Show counts. */
+  function updateAssignUi(view) {
+    const ui = view.ui;
+    if (!ui.headBox) return;
+    const list = view.matches;
+    const total = list ? list.length : view.orders.length;
+    let inView = view.selectedCount;
+    if (list) { inView = 0; for (const i of list) inView += view.selected[i]; }
+    ui.headBox.checked = total > 0 && inView === total;
+    ui.headBox.indeterminate = inView > 0 && inView < total;
+    ui.headBox.disabled = total === 0;
+    const scope = list ? "shown by the filter" : "in the file";
+    ui.headBox.title = inView === total && total ? `Unselect the ${plural(total, "line", "lines")} ${scope}`
+      : `Select all ${plural(total, "line", "lines")} ${scope}`;
+    ui.headBox.setAttribute("aria-label", ui.headBox.title);
+    for (const span of ui.showSeg.querySelectorAll("span[data-label]")) {
+      const value = span.previousSibling.value;
+      const count = value === "all" ? view.orders.length : value === "done" ? view.assigned : view.orders.length - view.assigned;
+      span.textContent = `${span.dataset.label} (${nf.format(count)})`;
+    }
+    if (!ui.assign) return;                     // no lines: no assign card
+    const n = view.selectedCount;
+    let units = 0;
+    let withFile = 0;
+    if (n) {
+      for (let i = 0; i < view.selected.length; i += 1) {
+        if (!view.selected[i]) continue;
+        units += quantityOf(view.orders[i]);
+        if (view.fileNo[i]) withFile += 1;
+      }
+      const hidden = n - inView;
+      ui.selection.replaceChildren(h("strong", {}, `${plural(n, "line", "lines")} selected`), ` · ${plural(units, "unit", "units")}`,
+        withFile ? ` · ${nf.format(withFile)} already with a file number` : "",
+        hidden > 0 ? h("span", { className: "assign-hidden" }, ` · ${nf.format(hidden)} not shown by the filter`) : "");
+    } else {
+      ui.selection.textContent = "Select lines in the table: click a line, Shift+click for a range, or the box in the header for all lines shown.";
+    }
+    ui.assign.disabled = !(n && view.picked);
+    ui.assign.textContent = n && view.picked ? `Assign to ${plural(n, "line", "lines")}` : "Assign";
+    ui.assign.title = !view.picked ? "Choose a file number first" : !n ? "Select lines in the table first"
+      : `Give the ${plural(n, "selected line", "selected lines")} the file number ${view.picked}`;
+    ui.remove.disabled = !withFile;
+    ui.clear.disabled = !n;
+  }
+
+  // ---- assigning
+
+  /** Give the selected lines this file number (null: remove their file number). One step can be undone. */
+  function assignSelected(view, fileNo) {
+    const indexes = selectedIndexes(view);
+    if (!indexes.length || (fileNo !== null && !fileNo)) return;
+    const before = indexes.map((i) => view.fileNo[i]);
+    let moved = 0;
+    let removed = 0;
+    let units = 0;
+    for (const i of indexes) {
+      const old = view.fileNo[i];
+      if (old && fileNo && old !== fileNo) moved += 1;
+      if (old && !fileNo) removed += 1;
+      units += quantityOf(view.orders[i]);
+      view.fileNo[i] = fileNo;
+    }
+    view.undo = { indexes, before };
+    setSelection(view, indexes, false);
+    view.anchor = -1;
+    const message = fileNo
+      ? `${fileNo} given to ${plural(indexes.length, "line", "lines")} (${plural(units, "unit", "units")})`
+        + `${moved ? `; ${nf.format(moved)} of them had another file number` : ""}.`
+      : `File number removed from ${plural(removed, "line", "lines")}.`;
+    changedFileNumbers(view, message, true);
+  }
+
+  function undoLast(view) {
+    const undo = view.undo;
+    if (!undo || state.view !== view) return;
+    undo.indexes.forEach((i, k) => { view.fileNo[i] = undo.before[k]; });
+    view.undo = null;
+    setSelection(view, selectedIndexes(view), false);
+    setSelection(view, undo.indexes, true);     // selected again, to give them another file number
+    changedFileNumbers(view, `Undone: ${plural(undo.indexes.length, "line is", "lines are")} back as before, and selected.`, false);
+  }
+
+  /** After a change of the file numbers: counts, rows on screen, JSON, status line. */
+  function changedFileNumbers(view, message, canUndo) {
+    view.version += 1;
+    updateProgress(view);
+    if (view.show !== "all" || view.query) applyFilter(view);    // lines may leave or join what is shown
+    else for (const [i, tr] of view.rowEls) setFileCell(tr.lastChild, view.fileNo[i]);
+    updateAssignUi(view);
+    const ui = view.ui;
+    ui.status.replaceChildren(message, canUndo
+      ? h("button", { type: "button", className: "link-btn", onclick: () => undoLast(view) }, "Undo") : "");
+  }
+
+  /** The progress bar, the counts per file number and the list of file numbers in use. */
+  function updateProgress(view) {
+    const usage = new Map();
+    let assigned = 0;
+    view.fileNo.forEach((fileNo, i) => {
+      if (!fileNo) return;
+      assigned += 1;
+      const entry = usage.get(fileNo) || { lines: 0, units: 0 };
+      entry.lines += 1;
+      entry.units += quantityOf(view.orders[i]);
+      usage.set(fileNo, entry);
+    });
+    view.assigned = assigned;
+    view.usage = usage;
+    const ui = view.ui;
+    if (!ui.bar) return;
+    const total = view.orders.length;
+    const done = total > 0 && assigned === total;
+    ui.barFill.style.width = `${total ? (assigned / total) * 100 : 0}%`;
+    ui.bar.setAttribute("aria-valuenow", String(total ? Math.floor((assigned / total) * 100) : 0));
+    ui.bar.classList.toggle("is-done", done);
+    ui.progress.classList.toggle("is-done", done);
+    ui.progress.textContent = done
+      ? `Every line has a file number (${plural(total, "line", "lines")}).`
+      : `${nf.format(assigned)} of ${plural(total, "line", "lines")} ${total === 1 ? "has" : "have"} a file number`
+        + ` · ${nf.format(total - assigned)} to go`;
+    ui.used.hidden = !usage.size;
+    const open = ui.used.open;
+    ui.used.replaceChildren(h("summary", {}, `File numbers in use (${nf.format(usage.size)})`),
+      h("ul", { className: "used-list" }, [...usage].map(([fileNo, u]) => h("li", {},
+        h("button", { type: "button", className: "used-item", title: `Show the lines of ${fileNo}`,
+          onclick: () => showFileLines(view, fileNo) },
+        h("span", { className: "used-no" }, fileNo),
+        h("span", { className: "used-count" }, `${plural(u.lines, "line", "lines")} · ${plural(u.units, "unit", "units")}`))))));
+    ui.used.open = open;
+  }
+
+  /** Filter the table to the lines of one file number. */
+  function showFileLines(view, fileNo) {
+    view.query = fileNo;
+    view.ui.filter.value = fileNo;
+    view.show = "done";
+    for (const input of view.ui.showSeg.querySelectorAll("input")) input.checked = input.value === "done";
+    applyFilter(view);
+    view.wrap.focus();
+  }
+
+  /** Lines have a file number that was not copied or downloaded since the last change. */
+  const hasUnsaved = (view) => Boolean(view && view.assigned > 0 && view.savedVersion !== view.version);
+
+  /** May the result on screen be replaced? Asks first when file numbers would be lost. */
+  function confirmDiscard() {
+    const view = state.view;
+    if (!hasUnsaved(view)) return true;
+    return window.confirm(`${plural(view.assigned, "line has", "lines have")} a file number that was not copied or `
+      + "downloaded yet (JSON tab). Discard these file numbers and continue?");
+  }
+
   // ---------------------------------------------------------------- JSON view
 
   function jsonView(view) {
     view.pre = h("pre", { className: "json", tabindex: "0", "aria-label": "Response JSON" });
     view.size = h("span", { className: "muted json-size" });
+    view.jsonNote = h("p", { className: "note json-note", hidden: true });
     const status = h("span", { className: "copy-status", role: "status" });
     return [
       h("div", { className: "json-tools" },
         h("button", { type: "button", className: "btn", onclick: () => copyJson(view, status) }, "Copy JSON"),
         h("button", { type: "button", className: "btn", onclick: () => downloadJson(view) }, "Download JSON"),
         status, view.size),
+      view.jsonNote,
       view.pre,
     ];
   }
 
-  const jsonText = (view) => (view.jsonText != null ? view.jsonText : (view.jsonText = JSON.stringify(view.report, null, 2)));
+  /** The report with each order line's file number ("file_no", null when not assigned yet): what the
+      JSON tab, Copy and Download give. The server's report is kept as it came. */
+  function exportReport(view) {
+    const orders = view.orders.map((o, i) => (isObject(o) ? { ...o, file_no: view.fileNo[i] } : o));
+    return { ...view.report, orders };
+  }
 
-  /** Fill the <pre> the first time the JSON tab is opened, in blocks of lines (see .json-chunk). */
+  function jsonText(view) {
+    if (view.jsonVersion !== view.version) {
+      view.jsonText = JSON.stringify(exportReport(view), null, 2);
+      view.jsonVersion = view.version;
+    }
+    return view.jsonText;
+  }
+
+  /** Fill the <pre> when the JSON tab is opened (again after the file numbers changed), in blocks of
+      lines (see .json-chunk). */
   function fillJson(view) {
-    if (view.jsonShown) return;
-    view.jsonShown = true;
+    if (view.shownVersion === view.version) return;
+    view.shownVersion = view.version;
+    view.pre.replaceChildren();
     const text = jsonText(view);
     view.size.textContent = fmtBytes(new Blob([text]).size);
+    const missing = view.orders.length - view.assigned;
+    view.jsonNote.textContent = missing
+      ? `${plural(missing, "line has", "lines have")} no file number yet ("file_no": null). Assign them in the Order lines tab.`
+      : "";
+    view.jsonNote.hidden = !missing;
     const colour = text.length < COLOUR_LIMIT;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i += JSON_CHUNK_LINES) {
@@ -804,7 +1368,9 @@
   }
 
   async function copyJson(view, status) {
+    const version = view.version;
     const ok = await copyText(jsonText(view));
+    if (ok) view.savedVersion = version;
     clearTimeout(view.copyTimer);
     status.textContent = ok ? "Copied" : "Select the text and press Ctrl+C";
     if (ok) {
@@ -833,6 +1399,7 @@
   }
 
   function downloadJson(view) {
+    view.savedVersion = view.version;
     const url = URL.createObjectURL(new Blob([jsonText(view)], { type: "application/json" }));
     const files = isObject(view.report.files) ? view.report.files : {};
     const link = h("a", { href: url, download: downloadName(files.raw_material || view.report.file), hidden: true });
@@ -859,6 +1426,11 @@
     renderCustomers();
 
     els.customerOptions.addEventListener("change", () => {
+      if (state.files.length && !state.busy && !confirmDiscard()) {
+        // cancelled: the customer of the result on screen stays chosen
+        for (const input of els.customerOptions.querySelectorAll("input")) input.checked = input.value === state.customer;
+        return;
+      }
       updateCustomerInfo();
       if (state.files.length && !state.busy) run();
     });
@@ -871,8 +1443,12 @@
       els.fileInput.value = ""; // so choosing the same file again starts a new run
       takeFiles(files, false);
     });
-    els.runAgain.addEventListener("click", () => run());
+    els.runAgain.addEventListener("click", () => { if (confirmDiscard()) run(); });
     els.cancel.addEventListener("click", () => { if (state.xhr) state.xhr.abort(); });
+    // Closing or reloading the page would lose file numbers that were not copied or downloaded.
+    window.addEventListener("beforeunload", (e) => {
+      if (hasUnsaved(state.view)) { e.preventDefault(); e.returnValue = ""; }
+    });
 
     // A file dropped anywhere on the page is taken; the browser never opens it itself.
     const hasFiles = (e) => Boolean(e.dataTransfer) && Array.from(e.dataTransfer.types || []).includes("Files");
