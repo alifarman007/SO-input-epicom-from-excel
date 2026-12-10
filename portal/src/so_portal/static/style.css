@@ -9,14 +9,14 @@
   --line-strong: #cbd1da;
   --text: #171c26;
   --muted: #5a6373;
-  --accent: #1f55d1;
+  --accent: #1565c0;
   --accent-ink: #ffffff;
-  --accent-soft: #edf2fd;
+  --accent-soft: #e8f1fc;
   --pass: #126b3b;  --pass-bg: #e9f6ee;  --pass-line: #a6d9bb;
   --warn: #8a4b00;  --warn-bg: #fff4e0;  --warn-line: #efc77d;
   --error: #b42318; --error-bg: #fdeeec; --error-line: #f1b7b0;
   --neutral: #434b5a; --neutral-bg: #eff1f4; --neutral-line: #d4d9e0;
-  --j-key: #1f55d1; --j-str: #0d6a4b; --j-num: #a14800; --j-lit: #7a3fb0;
+  --j-key: #1565c0; --j-str: #0d6a4b; --j-num: #a14800; --j-lit: #0277bd;
   --shadow: 0 1px 2px rgb(15 23 42 / 5%), 0 2px 8px rgb(15 23 42 / 4%);
   --pop-shadow: 0 16px 40px rgb(15 23 42 / 16%);
   --radius: 12px;
@@ -33,14 +33,14 @@
     --line-strong: #3a4250;
     --text: #e6e9ef;
     --muted: #9ba4b4;
-    --accent: #7ea6ff;
-    --accent-ink: #0a1022;
-    --accent-soft: #1a2440;
+    --accent: #4da3ff;
+    --accent-ink: #04121f;
+    --accent-soft: #0f2540;
     --pass: #73dca0;  --pass-bg: #10291c;  --pass-line: #245c3d;
     --warn: #ffc66e;  --warn-bg: #2b2111;  --warn-line: #6b4d18;
     --error: #ff8e85; --error-bg: #311819; --error-line: #6d2c2c;
     --neutral: #c5cbd5; --neutral-bg: #1c2129; --neutral-line: #353c48;
-    --j-key: #8fb1ff; --j-str: #7dd5ac; --j-num: #ffb36e; --j-lit: #cfa3ff;
+    --j-key: #6cb4ff; --j-str: #7dd5ac; --j-num: #ffb36e; --j-lit: #81d4fa;
     --shadow: none;
     --pop-shadow: 0 16px 40px rgb(0 0 0 / 50%);
   }
@@ -63,9 +63,8 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .top { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 12px 20px; margin-bottom: 18px; }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.mark { flex: none; display: block; }
-.mark-bg { fill: var(--accent); }
-.mark-line { fill: var(--accent-ink); }
+.mark { flex: none; display: block; background: #1565c0; border-radius: 8px; line-height: 0; }
+.mark img { display: block; width: 80px; height: 45px; }
 h1 { font-size: 20px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; }
 .sub { color: var(--muted); font-size: 13px; }
 .tools { display: flex; align-items: center; gap: 10px; margin-left: auto; }

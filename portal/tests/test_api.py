@@ -6,7 +6,6 @@ import logging
 import re
 import threading
 import time
-from pathlib import Path
 
 import anyio
 import dunnes_so
@@ -23,17 +22,9 @@ from so_portal.config import ConfigError, Settings
 FIRST_KEYS = ["customer", "customer_name", "detected", "status", "message", "file"]
 
 
-def frontend_file(name: str) -> Path:
-    path = STATIC / name
-    if not path.is_file():
-        pytest.skip("frontend not built yet")
-    return path
-
-
 # --- the page and headers ----------------------------------------------------------------------
 
 def test_page(client):
-    frontend_file("index.html")
     response = client.get("/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
@@ -41,13 +32,16 @@ def test_page(client):
     assert response.headers["cache-control"] == "no-cache"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
+    assert 'src="/static/app.js"' in response.text and 'href="/static/style.css"' in response.text
 
 
-def test_static_script(client):
-    frontend_file("app.js")
-    response = client.get("/static/app.js")
+@pytest.mark.parametrize("name, kind", [("app.js", "javascript"), ("style.css", "text/css")])
+def test_static_files(client, name, kind):
+    """The page's script and style sheet are part of the package (a missing one is a broken install)."""
+    assert (STATIC / name).is_file()
+    response = client.get(f"/static/{name}")
     assert response.status_code == 200
-    assert "javascript" in response.headers["content-type"]
+    assert kind in response.headers["content-type"]
     assert response.headers["content-security-policy"] == CSP
     assert response.headers["cache-control"] == "no-cache"
 
@@ -358,7 +352,8 @@ def test_unsupported_format(client, monkeypatch):
 def test_xlsx_with_another_extension(client):
     """The content decides: an .xlsx named .xls is read (also by Dunnes, which goes by the name)."""
     body = upload(client, sample(DUNNES_ORDER), "Dunnes order.xls").json()
-    assert (body["customer"], body["status"], body["file"]) == ("dunnes", "PASS", "Dunnes order.xlsx")
+    assert (body["customer"], body["status"], body["file"]) == ("dunnes", "PASS", "Dunnes order.xls")
+    assert list(body)[3:6] == ["status", "message", "file"]          # the report's key order is kept
     body = upload(client, sample(WALMART_2517), "aex.csv").json()
     assert (body["customer"], body["status"], body["file"]) == ("walmart", "PASS", "aex.csv")
 

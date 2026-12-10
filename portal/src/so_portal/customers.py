@@ -202,7 +202,9 @@ class Registry:
             if customer_id == "amazon":
                 return so_builder.build_sales_orders(data, master=self.master.get(), name=name)
             if customer_id == "dunnes":
-                return dunnes_so.extract_orders(data, name=_dunnes_name(name))
+                report = dunnes_so.extract_orders(data, name=_dunnes_name(name))
+                # the report shows the uploaded name, as for the other customers (same key order)
+                return report if report.get("file") == name else {**report, "file": name}
             return walmart_so.extract_orders(data, name=name)
         except so_builder.MasterDataError as exc:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
@@ -214,7 +216,8 @@ class Registry:
 
 def _dunnes_name(name: str) -> str:
     """dunnes_so refuses a name ending in .xls/.xlsb/.ods/.csv, but the bytes were sniffed as .xlsx
-    (only then is it called): give it the name with .xlsx so a renamed file is still read."""
+    (only then is it called): give it the name with .xlsx so a renamed file is still read. The
+    report's ``file`` is set back to the uploaded name afterwards."""
     stem, dot, suffix = name.rpartition(".")
     if dot and stem and f".{suffix.lower()}" in DUNNES_REFUSED_SUFFIXES:
         return f"{stem}.xlsx"
