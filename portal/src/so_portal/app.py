@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import re
 import time
 import unicodedata
@@ -37,6 +38,7 @@ from .errors import PortalError, internal_error, is_error
 log = logging.getLogger("so_portal")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+mimetypes.add_type("font/woff2", ".woff2")  # the page's IBM Plex fonts (Windows may not know .woff2)
 EXTRACT_PATH = "/api/extract"
 MAX_FILES = 2              # 'file', and 'file2' for a customer that sends two files (Uniqlo); the limit is per file
 MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer' field
