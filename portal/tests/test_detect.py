@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, WALMART_2517, WALMART_3250, WALMART_LOCK,
-                      amazon_commit, sample, workbook, zip_bytes)
+from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, UNIQLO_FG, UNIQLO_RM, WALMART_2517,
+                      WALMART_3250, WALMART_LOCK, amazon_commit, sample, workbook, zip_bytes)
 from so_portal.detect import check_workbook, detect_customer, normalise, sheet_names, sniff
 from so_portal.errors import PortalError
 
@@ -14,6 +14,8 @@ WALMART_SHEETS = ["Store Summary", "Online Summary", "Pack Details - IS", "Pack 
                   "Pack Details - Online REPL", "Store List", "ShipperInfo", "Item Info"]
 AMAZON_SHEETS = ["Intro", "Instructions for Vendors", "Vendor Central Excel Output", "Vendor Central Feedback"]
 DUNNES_SHEETS = ["87804- GRP", "87808 ONL", "SKU"]
+UNIQLO_RM_SHEETS = ["ExcelOut(Yarn)", "ExcelOut(Fabric)", "ExcelOut(Color)", "ExcelOut(Trim)"]
+UNIQLO_FG_SHEETS = ["ExcelOut(PO)", "ExcelOut(DO)"]
 
 
 # --- sniffing ----------------------------------------------------------------------------------
@@ -108,6 +110,10 @@ def test_normalise():
     (DUNNES_SHEETS, "dunnes"),
     (["SKU Details", "  12345"], "dunnes"),
     (["S.K.U", "1 GRP"], "dunnes"),
+    (UNIQLO_RM_SHEETS, "uniqlo"),
+    (UNIQLO_FG_SHEETS, "uniqlo"),
+    (["excelout(color)"], "uniqlo"),
+    (["ExcelOut (PO)"], "uniqlo"),
 ])
 def test_detect_customer(sheets, customer):
     detection = detect_customer(sheets)
@@ -118,7 +124,7 @@ def test_detect_customer(sheets, customer):
 
 
 @pytest.mark.parametrize("sheets", [[], ["Sheet1"], ["SKU"], ["87804- GRP"], ["Summary", "Pack Details - IS"],
-                                    ["Store Summary 2"]])
+                                    ["Store Summary 2"], ["ExcelOut(DO)"], ["ExcelOut(Yarn)", "ExcelOut(Trim)"]])
 def test_detect_nothing(sheets):
     detection = detect_customer(sheets)
     assert (detection.customer, detection.candidates, detection.note) == (None, [], None)
@@ -143,3 +149,10 @@ def test_sample_files_detected(path, customer):
     data = sample(path).read_bytes()
     assert check_workbook(data, path.name) == "xlsx"
     assert detect_customer(sheet_names(data)).customer == customer
+
+
+@pytest.mark.parametrize("path, kind", [(UNIQLO_RM, "xlsx"), (UNIQLO_FG, "xls")])
+def test_uniqlo_sample_files_detected(path, kind):
+    data = sample(path).read_bytes()
+    assert check_workbook(data, path.name) == kind
+    assert detect_customer(sheet_names(data)).customer == "uniqlo"

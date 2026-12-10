@@ -12,8 +12,9 @@ import dunnes_so
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, STATIC, WALMART_2517, WALMART_3250,
-                      WALMART_LOCK, amazon_commit, error_of, sample, upload, workbook, write_master, zip_bytes)
+from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, STATIC, UNIQLO_FG, UNIQLO_RM, WALMART_2517,
+                      WALMART_3250, WALMART_LOCK, amazon_commit, error_of, sample, uniqlo_fg, uniqlo_rm, upload, upload2,
+                      workbook, write_master, zip_bytes)
 from so_portal import detect
 from so_portal.app import CSP, JobLimit, clean_file_name, create_app
 from so_portal.cli import main as cli_main
@@ -95,6 +96,7 @@ def test_health(client):
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", amazon["master"]["loaded_at"])
     assert body["customers"]["dunnes"] == {"ready": True, "tool": "dunnes-so 1.0.0", "error": None}
     assert body["customers"]["walmart"] == {"ready": True, "tool": "walmart-so 1.0.0", "error": None}
+    assert body["customers"]["uniqlo"] == {"ready": True, "tool": "uniqlo-so 1.0.0", "error": None}
 
 
 def test_customers(client):
@@ -102,11 +104,14 @@ def test_customers(client):
     assert response.status_code == 200
     assert response.json() == {"max_upload_mb": 50, "customers": [
         {"id": "amazon", "name": "Amazon", "file": "Order Commit file (sheet 'Vendor Central Excel Output')",
-         "extensions": [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"], "extra_fields": []},
+         "file2": None, "extensions": [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"], "extra_fields": []},
         {"id": "dunnes", "name": "Dunnes Stores", "file": "Order Commit file (PO sheets + SKU sheet)",
-         "extensions": [".xlsx", ".xlsm"], "extra_fields": ["po"]},
+         "file2": None, "extensions": [".xlsx", ".xlsm"], "extra_fields": ["po"]},
         {"id": "walmart", "name": "Walmart", "file": "AEX file (Store Summary + Pack Details sheets)",
-         "extensions": [".xlsx", ".xlsm"], "extra_fields": ["source"]}]}
+         "file2": None, "extensions": [".xlsx", ".xlsm"], "extra_fields": ["source"]},
+        {"id": "uniqlo", "name": "Uniqlo", "file": "Raw Material Order List Report (sheet 'ExcelOut(Color)')",
+         "file2": "Finished Goods Order List (sheet 'ExcelOut(PO)')", "extensions": [".xlsx", ".xlsm", ".xls"],
+         "extra_fields": ["order_plan_number"]}]}
 
 
 def test_max_upload_mb_shown_as_set(make_client, tmp_path):
@@ -224,7 +229,7 @@ def test_wrong_customer(client):
     walmart = upload(client, sample(WALMART_2517), customer="amazon")
     body = error_of(walmart, 422, "WRONG_CUSTOMER")
     assert body["error"]["message"] == "This file looks like a Walmart AEX file, but Amazon was chosen."
-    assert body["error"]["hint"] == "Choose Walmart (or Auto-detect) and upload it again."
+    assert body["error"]["hint"] == "Choose Walmart and upload it again."
     assert (body["customer"], body["file"]) == ("amazon", WALMART_2517.name)
 
     dunnes = upload(client, sample(DUNNES_ORDER), customer="walmart")
@@ -235,7 +240,7 @@ def test_wrong_customer(client):
 
 def test_invalid_customer(client):
     body = error_of(upload(client, sample(DUNNES_ORDER), customer="Tesco"), 400, "INVALID_CUSTOMER")
-    assert body["error"]["message"] == "Unknown customer 'Tesco'. Use one of: auto, amazon, dunnes, walmart."
+    assert body["error"]["message"] == "Unknown customer 'Tesco'. Use one of: auto, amazon, dunnes, walmart, uniqlo."
     assert body["customer"] is None and body["file"] is None
 
 
@@ -356,6 +361,97 @@ def test_xlsx_with_another_extension(client):
     assert list(body)[3:6] == ["status", "message", "file"]          # the report's key order is kept
     body = upload(client, sample(WALMART_2517), "aex.csv").json()
     assert (body["customer"], body["status"], body["file"]) == ("walmart", "PASS", "aex.csv")
+
+
+# --- Uniqlo: two files --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("customer", ["auto", "uniqlo"])
+@pytest.mark.parametrize("swapped", [False, True])
+def test_uniqlo_sample_files(client, customer, swapped):
+    """The real exports: the Raw Material report (.xlsx) and the Finished Goods list (a real .xls), either order."""
+    rm, fg = (UNIQLO_RM.name, sample(UNIQLO_RM)), (UNIQLO_FG.name, sample(UNIQLO_FG))
+    response = upload2(client, *((fg, rm) if swapped else (rm, fg)), customer=customer)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert list(body)[:6] == FIRST_KEYS
+    assert (body["customer"], body["customer_name"], body["detected"]) == ("uniqlo", "Uniqlo", customer == "auto")
+    assert body["status"] == "PASS"
+    assert body["files"] == {"raw_material": UNIQLO_RM.name, "finished_goods": UNIQLO_FG.name}
+    assert (body["totals"]["lines"], body["totals"]["quantity"]) == (1821, 1_178_502)
+    assert list(body["orders"][0]) == ["order_plan_number", "style", "colour", "size", "delivery_date", "quantity"]
+    assert ("FILES_SWAPPED" in [w["code"] for w in body["warnings"]]) == swapped
+
+
+def test_uniqlo_synthetic(client, caplog):
+    with caplog.at_level(logging.INFO, logger="so_portal"):
+        response = upload2(client, ("rm.xlsx", uniqlo_rm()), ("fg.xlsx", uniqlo_fg()))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["customer"], body["detected"], body["status"], body["file"]) == ("uniqlo", True, "PASS",
+                                                                                  "rm.xlsx + fg.xlsx")
+    assert [(o["order_plan_number"], o["style"], o["colour"], o["size"], o["delivery_date"], o["quantity"])
+            for o in body["orders"]] == [("101", "60337N001A", "NAVY", "S", "2027-01-05", 12),
+                                         ("101", "60337N001A", "NAVY", "M", "2027-01-05", 18)]
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("extract ")]
+    assert "customer=uniqlo file='rm.xlsx + fg.xlsx'" in lines[-1] and "result=PASS lines=2 units=30" in lines[-1]
+
+
+def test_uniqlo_needs_both_files(client):
+    body = error_of(upload2(client, ("rm.xlsx", uniqlo_rm()), None), 400, "NO_FILE")
+    assert body["error"]["message"] == ("Uniqlo needs two files, the Raw Material Order List Report and the Finished "
+                                        "Goods Order List, but only 'rm.xlsx' was sent. Send the other one in the "
+                                        "field 'file2'.")
+    assert "upload them together" in body["error"]["hint"]
+    assert (body["customer"], body["file"]) == ("uniqlo", "rm.xlsx")
+    error_of(upload2(client, ("fg.xls", uniqlo_fg()), None, customer="uniqlo"), 400, "NO_FILE")
+
+
+def test_second_file_for_a_one_file_customer(client):
+    body = error_of(upload2(client, ("d.xlsx", sample(DUNNES_ORDER)), ("fg.xlsx", uniqlo_fg())), 400, "BAD_REQUEST")
+    assert body["error"]["message"] == ("Dunnes Stores sends one file, but a second file ('fg.xlsx') was sent in the "
+                                        "field 'file2'.")
+    assert body["customer"] == "dunnes"
+
+
+def test_uniqlo_second_file_problems(client, make_client, tmp_path):
+    rm = ("rm.xlsx", uniqlo_rm())
+    body = error_of(upload2(client, rm, ("aex.xlsx", sample(WALMART_2517))), 422, "WRONG_CUSTOMER")
+    assert body["error"]["message"] == ("The second file 'aex.xlsx' looks like a Walmart AEX file, not like a Uniqlo "
+                                        "Raw Material / Finished Goods Order List.")
+    assert (body["customer"], body["file"]) == ("uniqlo", "aex.xlsx")
+    assert error_of(upload2(client, rm, ("empty.xls", b"")), 400, "EMPTY_FILE")["file"] == "empty.xls"
+    assert error_of(upload2(client, rm, ("fg.pdf", b"%PDF-1.7\n")), 415, "NOT_EXCEL")["file"] == "fg.pdf"
+    body = error_of(upload2(client, rm, ("rm copy.xlsx", uniqlo_rm())), 422, "INVALID_FILE")   # the same kind twice
+    assert "has no 'ExcelOut(PO)' sheet" in body["error"]["message"]
+    assert body["error"]["hint"] == ("Check that the two files are the Uniqlo Raw Material Order List Report and "
+                                     "Finished Goods Order List.")
+    assert body["file"] == "rm.xlsx + rm copy.xlsx"
+    small = make_client(max_upload_mb=0.01, amazon_master=tmp_path)     # 10,485 bytes per file
+    body = error_of(upload2(small, ("a.xlsx", uniqlo_rm()[:9_000]), ("big.xls", b"\x00" * 20_000)), 413,
+                    "FILE_TOO_LARGE")
+    assert body["file"] == "big.xls"
+
+
+def test_uniqlo_file_with_another_customer(client):
+    body = error_of(upload(client, uniqlo_rm(), "rm.xlsx", customer="dunnes"), 422, "WRONG_CUSTOMER")
+    assert body["error"]["message"] == ("This file looks like a Uniqlo Raw Material / Finished Goods Order List, but "
+                                        "Dunnes Stores was chosen.")
+
+
+def test_two_files_in_one_field(client):
+    rm, fg = ("rm.xlsx", uniqlo_rm()), ("fg.xlsx", uniqlo_fg())
+    for field in ("file", "file2"):
+        files = [(field, rm), (field, fg)]
+        body = error_of(client.post("/api/extract", files=files), 400, "BAD_REQUEST")
+        assert body["error"]["message"].startswith(f"Too many files: more than one file in the field '{field}'")
+    three = [("file", rm), ("file2", fg), ("extra", fg)]
+    assert "Too many files" in error_of(client.post("/api/extract", files=three), 400, "BAD_REQUEST")["error"]["message"]
+
+
+def test_unsupported_format_uniqlo(client, monkeypatch):
+    monkeypatch.setattr(detect, "sniff", lambda data: ("xlsb", None))
+    body = error_of(upload2(client, ("rm.xlsb", uniqlo_rm()), ("fg.xlsx", uniqlo_fg())), 415, "UNSUPPORTED_FORMAT")
+    assert body["error"]["message"].endswith("Uniqlo files can only be read as .xlsx or .xls.")
 
 
 def test_customer_not_detected(client):

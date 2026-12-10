@@ -7,6 +7,7 @@ One folder per customer; each is a self-contained project (code, data, tests).
 | [amazon/](amazon/) | Amazon (Order Commit file → quantity per style / colour / size / delivery date JSON) |
 | [dunnes/](dunnes/) | Dunnes (Order Commit file → quantity per PO / style / colour / size JSON) |
 | [walmart/](walmart/) | Walmart (AEX file → quantity per source / style / colour / size / delivery date JSON) |
-| [portal/](portal/) | Portal: web page + API over the three extractors |
+| [uniqlo/](uniqlo/) | Uniqlo / GU (Raw Material Order List + Finished Goods Order List, joined on Order Plan Number → quantity per order plan / style / colour / size / delivery date JSON) |
+| [portal/](portal/) | Portal: web page + API over the four extractors |
 
 Shared virtual environment: `.venv/` at this level. Run a customer's commands from inside its folder, e.g. `cd amazon`.

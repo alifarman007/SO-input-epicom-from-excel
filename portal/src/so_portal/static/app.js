@@ -16,17 +16,23 @@
   const MB = 1024 * 1024;
 
   // Built-in copy of GET /api/customers (default limit 50 MB), used until (or if) that call answers.
+  // A customer with file2 (Uniqlo) sends two files; the page then takes both.
   const FALLBACK_CUSTOMERS = [
-    { id: "amazon", name: "Amazon", file: "Order Commit file (sheet 'Vendor Central Excel Output')",
+    { id: "amazon", name: "Amazon", file: "Order Commit file (sheet 'Vendor Central Excel Output')", file2: "",
       extensions: [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"] },
-    { id: "dunnes", name: "Dunnes Stores", file: "Order Commit file (PO sheets + SKU sheet)", extensions: [".xlsx", ".xlsm"] },
-    { id: "walmart", name: "Walmart", file: "AEX file (Store Summary + Pack Details sheets)", extensions: [".xlsx", ".xlsm"] },
+    { id: "dunnes", name: "Dunnes Stores", file: "Order Commit file (PO sheets + SKU sheet)", file2: "",
+      extensions: [".xlsx", ".xlsm"] },
+    { id: "walmart", name: "Walmart", file: "AEX file (Store Summary + Pack Details sheets)", file2: "",
+      extensions: [".xlsx", ".xlsm"] },
+    { id: "uniqlo", name: "Uniqlo", file: "Raw Material Order List Report (sheet 'ExcelOut(Color)')",
+      file2: "Finished Goods Order List (sheet 'ExcelOut(PO)')", extensions: [".xlsx", ".xlsm", ".xls"] },
   ];
   // __proto__: null, so a key from the data such as "constructor" finds nothing.
   const TOTAL_LABELS = {
     __proto__: null, lines: "Order lines", quantity: "Units", styles: "Styles", delivery_dates: "Delivery dates",
-    pos: "POs", undated_quantity: "Units without date",
+    pos: "POs", undated_quantity: "Units without date", order_plans: "Order plans",
   };
+  const FILE_LABELS = { __proto__: null, raw_material: "Raw material file", finished_goods: "Finished goods file" };
   const SOURCE_LABELS = { __proto__: null, STORE_IS: "Store IS", STORE_REPL: "Store REPL", ONLINE_REPL: "Online REPL" };
   const ICONS = { pass: "✓", warn: "!", error: "×", neutral: "–" };
   const nf = new Intl.NumberFormat("en-US");
@@ -73,13 +79,17 @@
   }
 
   const humanise = (key) => String(key).replace(/_/g, " ").trim().replace(/^./, (c) => c.toUpperCase());
+  /** "Finished Goods Order List (sheet 'ExcelOut(PO)')" -> "Finished Goods Order List". */
+  const fileLabel = (file) => String(file || "").split(" (")[0];
+  const sameFile = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 
   // ---------------------------------------------------------------- page elements and state
 
   const els = {
     health: $("health"), healthText: $("health-text"), api: $("api"), apiUrl: $("api-url"), apiCurl: $("api-curl"),
     upload: $("upload"), customerSet: $("customer-set"), customerOptions: $("customer-options"),
-    customerHint: $("customer-hint"), drop: $("drop"), dropTypes: $("drop-types"), fileInput: $("file-input"),
+    customerHint: $("customer-hint"), drop: $("drop"), dropTitle: $("drop-title"), dropTypes: $("drop-types"),
+    fileInput: $("file-input"),
     fileRow: $("file-row"), fileName: $("file-name"), fileSize: $("file-size"), fileNote: $("file-note"),
     runAgain: $("run-again"), cancel: $("cancel"), busy: $("busy"), busyText: $("busy-text"),
     busyHint: $("busy-hint"), bar: $("bar"), barFill: $("bar-fill"), resultArea: $("result-area"),
@@ -89,7 +99,8 @@
   const state = {
     customers: FALLBACK_CUSTOMERS,
     maxMb: 50,
-    file: null,          // the last chosen File, kept for "Run again" and customer changes
+    files: [],           // the chosen File(s), at most 2, kept for "Run again" and customer changes
+    dropped: 0,          // how many files were chosen (for the "only the first … used" note)
     fileIsFolder: false,
     busy: false,
     xhr: null,
@@ -102,20 +113,23 @@
   // ---------------------------------------------------------------- customers
 
   const customerById = (id) => state.customers.find((c) => c.id === id) || null;
+  const needsTwo = (id) => { const c = customerById(id); return Boolean(c && c.file2); };
 
-  const selectedCustomer = () => (els.customerOptions.querySelector("input:checked") || { value: "auto" }).value;
+  // The page has no Auto-detect: the user picks the customer ("" until then). The API still accepts "auto".
+  const selectedCustomer = () => (els.customerOptions.querySelector("input:checked") || { value: "" }).value;
 
-  /** Extensions accepted for a customer id ("auto": all customers). */
+  /** Extensions accepted for a customer id ("auto" or "" = none chosen yet: all customers). */
   function extensionsFor(id) {
     const customer = customerById(id);
-    const list = id === "auto" ? state.customers.flatMap((c) => c.extensions) : customer ? customer.extensions : [];
+    const list = id === "auto" || id === "" ? state.customers.flatMap((c) => c.extensions)
+      : customer ? customer.extensions : [];
     return [...new Set(list)];
   }
 
   function renderCustomers() {
     const current = selectedCustomer();
-    const options = [{ id: "auto", name: "Auto-detect" }, ...state.customers];
-    const selected = options.some((c) => c.id === current) ? current : "auto";
+    const options = state.customers;
+    const selected = options.some((c) => c.id === current) ? current : "";
     els.customerOptions.replaceChildren(...options.map((c) => h("label", { className: "seg-option" },
       h("input", { type: "radio", name: "customer", value: c.id, checked: c.id === selected }),
       h("span", { text: c.name }))));
@@ -126,18 +140,24 @@
     const id = selectedCustomer();
     const customer = customerById(id);
     const exts = extensionsFor(id);
-    els.customerHint.textContent = customer
-      ? `Expected: ${customer.file || customer.name + " order file"}`
-      : "The customer is recognised from the sheet names.";
+    const two = needsTwo(id);
+    els.customerHint.textContent = !customer ? "Choose the customer first."
+      : two ? `Expected: 2 files: ${customer.file} + ${customer.file2}`
+        : `Expected: ${customer.file || customer.name + " order file"}`;
     els.fileInput.accept = exts.join(",");
-    const limit = `up to ${fmtMb(state.maxMb)}`.replace(/ /g, "\u00a0"); // keeps "up to 50 MB" on one line
+    els.fileInput.multiple = two;
+    els.dropTitle.replaceChildren(two ? `Drop both ${customer.name} files here, or ` : "Drop the Excel file here, or ",
+      h("span", { className: "link" }, "click to choose"));
+    // keeps "up to 50 MB" on one line
+    const limit = `up to ${fmtMb(state.maxMb)}${two ? " each" : ""}`.replace(/ /g, "\u00a0");
     els.dropTypes.textContent = `${exts.join(" · ")} · ${limit}`;
+    showFiles();
   }
 
   function normaliseCustomers(data) {
     if (!isObject(data) || !Array.isArray(data.customers)) return null;
     const list = data.customers.filter((c) => isObject(c) && typeof c.id === "string" && c.id && c.id !== "auto")
-      .map((c) => ({ id: c.id, name: String(c.name || c.id), file: String(c.file || ""),
+      .map((c) => ({ id: c.id, name: String(c.name || c.id), file: String(c.file || ""), file2: String(c.file2 || ""),
         extensions: Array.isArray(c.extensions) ? c.extensions.map((e) => String(e).toLowerCase()) : [] }));
     return list.length ? list : null;
   }
@@ -211,18 +231,33 @@
 
   function takeFiles(files, isFolder) {
     if (state.busy || !files.length) return;
-    const file = files[0];
-    state.file = file;
+    let list = files.slice(0, 2);
+    // A two-file customer (Uniqlo): a single file is added to the one already chosen.
+    if (needsTwo(selectedCustomer()) && files.length === 1 && state.files.length === 1 && !isFolder
+        && !state.fileIsFolder && !sameFile(state.files[0], files[0])) {
+      list = [state.files[0], files[0]];
+    }
+    state.files = list;
+    state.dropped = Math.max(files.length, list.length);
     state.fileIsFolder = Boolean(isFolder);
     els.upload.classList.add("has-file");
     els.fileRow.hidden = false;
-    els.fileName.textContent = file.name || "(no name)";
-    els.fileName.title = file.name || "";
-    els.fileSize.textContent = fmtBytes(file.size);
-    const note = files.length > 1 ? `${files.length} files were dropped; only the first one is used.` : "";
+    showFiles();
+    run();
+  }
+
+  /** The chosen file(s) in the file row, with a note when more files were chosen than the customer uses. */
+  function showFiles() {
+    if (!state.files.length) return;
+    const used = needsTwo(selectedCustomer()) ? 2 : 1;
+    const shown = state.files.slice(0, used);
+    els.fileName.textContent = shown.map((f) => f.name || "(no name)").join("  +  ");
+    els.fileName.title = shown.map((f) => f.name || "").join("\n");
+    els.fileSize.textContent = shown.map((f) => fmtBytes(f.size)).join(" + ");
+    const note = state.dropped > used
+      ? `${state.dropped} files were chosen; only the first ${used === 1 ? "one is" : "two are"} used.` : "";
     els.fileNote.textContent = note;
     els.fileNote.hidden = !note;
-    run();
   }
 
   const localError = (code, message, hint) => ({ code, message, hint: hint || null, id: null, local: true });
@@ -274,26 +309,44 @@
   // ---------------------------------------------------------------- running an extraction
 
   async function run() {
-    const file = state.file;
-    if (!file || state.busy) return;
+    const files = state.files;
+    if (!files.length || state.busy) return;
     const customer = selectedCustomer();
     const runId = ++state.run;
     clearResult();
-    let problem = checkFile(file, customer);
+    if (!customer) {
+      const names = files.map((f) => `'${f.name}'`).join(" and ");
+      setBanner("warn", "Choose the customer", files.length > 1
+        ? `${names} are ready. Click the customer above and they are read at once.`
+        : `${names} is ready. Click the customer above and it is read at once.`);
+      return;
+    }
+    const two = needsTwo(customer);
+    if (two && files.length < 2) {
+      const c = customerById(customer);
+      setBanner("warn", "Add the second file", `${c.name} needs two files: the ${fileLabel(c.file)} and the `
+        + `${fileLabel(c.file2)}. '${files[0].name}' is ready; drop or choose the other one.`);
+      return;
+    }
+    const send = files.slice(0, two ? 2 : 1);
+    let problem = null;
+    for (const file of send) problem = problem || checkFile(file, customer);
     if (!problem) {
       state.busy = true; // no second run during the quick read check
-      problem = await checkReadable(file);
+      for (const file of send) problem = problem || await checkReadable(file);
       state.busy = false;
     }
     if (runId !== state.run) return;
     if (problem) showError(problem);
-    else upload(file, customer, runId);
+    else upload(send, customer, runId);
   }
 
-  function upload(file, customer, runId) {
+  /** POST the file(s): 'file', and 'file2' for a two-file customer (Uniqlo; the server tells them apart). */
+  function upload(files, customer, runId) {
     const form = new FormData();
     form.append("customer", customer);
-    form.append("file", file, file.name);
+    form.append("file", files[0], files[0].name);
+    if (files[1]) form.append("file2", files[1], files[1].name);
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
     const finish = (handler) => () => {
@@ -303,7 +356,7 @@
       handler();
     };
     xhr.addEventListener("load", finish(() => handleResponse(xhr)));
-    xhr.addEventListener("error", finish(() => handleNetworkError(file, runId)));
+    xhr.addEventListener("error", finish(() => handleNetworkError(files, runId)));
     xhr.addEventListener("abort", finish(showCancelled));
     xhr.addEventListener("timeout", finish(() => {
       showError({ code: "TIMEOUT", message: "The server took too long.",
@@ -321,7 +374,7 @@
       xhr.setRequestHeader("Accept", "application/json");
       xhr.send(form);
     } catch (e) {
-      finish(() => handleNetworkError(file, runId))();
+      finish(() => handleNetworkError(files, runId))();
     }
   }
 
@@ -400,14 +453,15 @@
     refreshHealth();
   }
 
-  async function handleNetworkError(file, runId) {
+  async function handleNetworkError(files, runId) {
     showError({ code: "NETWORK_ERROR",
       message: "Cannot reach the portal server. Check that it is running (so-portal) and try again." });
     const reachable = await refreshHealth();
     if (!reachable || runId !== state.run || state.busy) return;
     // The server answers after all, so the upload itself broke off.
-    if (file.size > state.maxMb * MB) {
-      showError({ ...tooLarge(file), local: false });
+    const big = files.find((f) => f.size > state.maxMb * MB);
+    if (big) {
+      showError({ ...tooLarge(big), local: false });
     } else {
       showError({ code: "NETWORK_ERROR", message: "The connection to the portal server broke off while sending the file.",
         hint: "Try again. If the file was changed or moved since it was chosen, choose it again." });
@@ -475,8 +529,14 @@
     const items = [
       fact("Customer", [String(name), report.detected === true ? h("span", { className: "pill" }, "auto-detected") : null],
         "fact-customer"),
-      fact("File", String(report.file || (state.file && state.file.name) || "—"), "fact-file"),
     ];
+    if (isObject(report.files)) {          // two files (Uniqlo): one fact per file
+      for (const [key, value] of Object.entries(report.files)) {
+        items.push(fact(FILE_LABELS[key] || humanise(key), String(value || "—"), "fact-file"));
+      }
+    } else {
+      items.push(fact("File", String(report.file || (state.files[0] && state.files[0].name) || "—"), "fact-file"));
+    }
     const totals = isObject(report.totals) ? report.totals : { lines: view.orders.length, quantity: view.allUnits };
     for (const [key, value] of Object.entries(totals)) {
       if (key === "undated_quantity" && !(Number(value) > 0)) continue;
@@ -531,6 +591,7 @@
   /** "Sheet “X” · Rows 4, 9 · Cell G34 · C-ASIN B0… · 120 units" from the fields an item has. */
   function whereText(it) {
     const parts = [];
+    if (typeof it.file === "string" && FILE_LABELS[it.file]) parts.push(FILE_LABELS[it.file]);
     if (it.sheet != null && it.sheet !== "") parts.push(`Sheet “${it.sheet}”`);
     const rows = Array.isArray(it.rows) && it.rows.length ? it.rows : it.row != null ? [it.row] : [];
     if (rows.length) {
@@ -539,6 +600,7 @@
     }
     if (it.cell != null && it.cell !== "") parts.push(`Cell ${it.cell}`);
     if (it.c_asin != null && it.c_asin !== "") parts.push(`C-ASIN ${it.c_asin}`);
+    if (it.order_plan_number != null && it.order_plan_number !== "") parts.push(`Order plan ${it.order_plan_number}`);
     if (typeof it.quantity === "number") parts.push(plural(it.quantity, "unit", "units"));
     return parts.join(" · ");
   }
@@ -582,6 +644,7 @@
     const has = (key) => orders.some((o) => isObject(o) && key in o);
     const cols = [];
     if (has("po")) cols.push({ key: "po", label: "PO" });
+    if (has("order_plan_number")) cols.push({ key: "order_plan_number", label: "Order plan" });
     if (has("source")) cols.push({ key: "source", label: "Source", display: (v) => SOURCE_LABELS[v] || v });
     cols.push({ key: "style", label: "Style" }, { key: "colour", label: "Colour" }, { key: "size", label: "Size" },
       { key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
@@ -771,7 +834,8 @@
 
   function downloadJson(view) {
     const url = URL.createObjectURL(new Blob([jsonText(view)], { type: "application/json" }));
-    const link = h("a", { href: url, download: downloadName(view.report.file), hidden: true });
+    const files = isObject(view.report.files) ? view.report.files : {};
+    const link = h("a", { href: url, download: downloadName(files.raw_material || view.report.file), hidden: true });
     document.body.append(link);
     link.click();
     link.remove();
@@ -796,7 +860,7 @@
 
     els.customerOptions.addEventListener("change", () => {
       updateCustomerInfo();
-      if (state.file && !state.busy) run();
+      if (state.files.length && !state.busy) run();
     });
     els.drop.addEventListener("click", openPicker);
     els.drop.addEventListener("keydown", (e) => {

@@ -29,7 +29,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ._version import __version__
 from .config import MB, Settings
-from .customers import CUSTOMERS, Registry, check_format, choose_customer, parse_customer
+from .customers import (CUSTOMERS, Registry, check_format, check_second_file, choose_customer, missing_second_file,
+                        one_file_only, parse_customer)
 from .detect import inspect_workbook
 from .errors import PortalError, internal_error, is_error
 
@@ -37,6 +38,7 @@ log = logging.getLogger("so_portal")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 EXTRACT_PATH = "/api/extract"
+MAX_FILES = 2              # 'file', and 'file2' for a customer that sends two files (Uniqlo); the limit is per file
 MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer' field
 LOG_KEY = "so_portal.log"  # scope key: what the request's log line says (see PortalMiddleware)
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -70,6 +72,11 @@ def error_response(error: PortalError, headers: Mapping[str, str] | None = None)
 def no_file(reason: str = "No file was uploaded.") -> PortalError:
     return PortalError("NO_FILE", f"{reason} Send the Excel file in the field 'file' (multipart/form-data).", 400,
                        "Choose the order Excel file and upload it.")
+
+
+def empty_file(name: str) -> PortalError:
+    return PortalError("EMPTY_FILE", f"'{name}' is empty (0 bytes).", 400,
+                       "Choose the saved order file and upload it again.")
 
 
 def too_large(limit_mb: float, *, size: int | None = None, file: str | None = None) -> PortalError:
@@ -125,7 +132,7 @@ class PortalMiddleware:
     def __init__(self, app: ASGIApp, settings: Settings) -> None:
         self.app = app
         self.settings = settings
-        self.max_body = settings.max_upload_bytes + MULTIPART_OVERHEAD
+        self.max_body = MAX_FILES * settings.max_upload_bytes + MULTIPART_OVERHEAD
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -223,8 +230,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title="SO Portal", version=__version__, lifespan=lifespan,
-                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart) and get the "
-                              "order lines as JSON. Import into the ERP only when `status` is `PASS`.")
+                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart; Uniqlo sends two "
+                              "files) and get the order lines as JSON. Import into the ERP only when `status` is "
+                              "`PASS`.")
     app.state.settings = settings
     app.state.registry = registry
     app.add_middleware(PortalMiddleware, settings=settings)
@@ -270,35 +278,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def customers() -> JSONResponse:
         return JSONResponse({"max_upload_mb": upload_mb, "customers": [c.info() for c in CUSTOMERS.values()]})
 
-    async def run_extraction(file: UploadFile | None, customer_value: str | None,
-                             known: dict[str, Any]) -> dict[str, Any]:
+    async def read_checked(upload: UploadFile, name: str, known: dict[str, Any]) -> tuple[bytes, str, Any]:
+        """The bytes of one uploaded file, its sniffed format and the customer detection from its sheets."""
+        data = await read_upload(upload, settings, name)                  # FILE_TOO_LARGE
+        known["bytes"] = (known["bytes"] or 0) + len(data)
+        if not data:
+            raise empty_file(name)                                        # EMPTY_FILE
+        # NOT_EXCEL, ENCRYPTED_FILE (sniffed bytes), INVALID_FILE (cannot be opened)
+        kind, detection = await run_in_threadpool(inspect_workbook, data, name)
+        return data, kind, detection
+
+    async def run_extraction(form: Any, file: UploadFile | None, file2: UploadFile | None,
+                             customer_value: str | None, known: dict[str, Any]) -> dict[str, Any]:
         """The steps of POST /api/extract, in order. ``known`` collects customer / file / bytes."""
+        for field in ("file", "file2"):                                    # BAD_REQUEST
+            if len(form.getlist(field)) > 1:
+                raise PortalError("BAD_REQUEST", f"Too many files: more than one file in the field '{field}'. Send "
+                                                 "the order file in 'file' (Uniqlo: its second file in 'file2').",
+                                  400, UPLOAD_HINT)
         chosen = parse_customer(customer_value)                           # INVALID_CUSTOMER
         known["customer"] = chosen
         if file is None or not (file.filename or "").strip():
             raise no_file()                                               # NO_FILE
         known["file"] = name = clean_file_name(file.filename)
-        data = await read_upload(file, settings, name)                    # FILE_TOO_LARGE
-        known["bytes"] = len(data)
-        if not data:
-            raise PortalError("EMPTY_FILE", f"'{name}' is empty (0 bytes).", 400,
-                              "Choose the saved order file and upload it again.")
-        # NOT_EXCEL, ENCRYPTED_FILE (sniffed bytes), INVALID_FILE (cannot be opened)
-        kind, detection = await run_in_threadpool(inspect_workbook, data, name)
+        data, kind, detection = await read_checked(file, name, known)
         target, detected = choose_customer(detection, chosen)             # CUSTOMER_NOT_DETECTED, WRONG_CUSTOMER
         known["customer"] = target.id
         check_format(target, kind, name)                                  # UNSUPPORTED_FORMAT
-        report = await jobs.run(registry.run, target.id, data, name)      # INVALID_FILE, MASTER_DATA_ERROR
+        second = file2 is not None and bool((file2.filename or "").strip())
+        if target.file2 is None:
+            if second:
+                raise one_file_only(target, clean_file_name(file2.filename))   # BAD_REQUEST
+            report = await jobs.run(registry.run, target.id, data, name)  # INVALID_FILE, MASTER_DATA_ERROR
+        else:
+            if not second:
+                raise missing_second_file(target, name)                   # NO_FILE
+            known["file"] = name2 = clean_file_name(file2.filename)
+            data2, kind2, detection2 = await read_checked(file2, name2, known)
+            check_second_file(target, detection2, name2)                  # WRONG_CUSTOMER
+            check_format(target, kind2, name2)                            # UNSUPPORTED_FORMAT
+            known["file"] = f"{name} + {name2}"
+            report = await jobs.run(registry.run, target.id, data, name, data2, name2)   # INVALID_FILE
         return {"customer": target.id, "customer_name": target.name, "detected": detected, **report}
 
     @app.post(EXTRACT_PATH, summary="Order lines (JSON) from a customer order Excel file",
-              responses=ERROR_RESPONSES, max_body_size=settings.max_upload_bytes + MULTIPART_OVERHEAD,
-              form_limits={"max_files": 1})
+              responses=ERROR_RESPONSES, max_body_size=MAX_FILES * settings.max_upload_bytes + MULTIPART_OVERHEAD,
+              form_limits={"max_files": MAX_FILES})
     async def extract(
         request: Request,
         file: UploadFile | None = File(None, description="The order workbook (.xlsx, .xlsm; Amazon also "
-                                                         ".xlsb, .xls, .ods)"),
-        customer: str | None = Form(None, description="auto (default), amazon, dunnes or walmart"),
+                                                         ".xlsb, .xls, .ods). Uniqlo: one of its two files"),
+        file2: UploadFile | None = File(None, description="Uniqlo only: its other file. Uniqlo sends the Raw "
+                                                          "Material Order List Report and the Finished Goods "
+                                                          "Order List; either may be 'file'"),
+        customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart or uniqlo"),
         customer_query: str | None = Query(None, alias="customer",
                                            description="The same as a query parameter; the form field wins"),
     ) -> JSONResponse:
@@ -306,7 +339,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         `orders` into the ERP only when `status` is "PASS". Any other status code: the error envelope."""
         known: dict[str, Any] = {"customer": None, "file": None, "bytes": None}
         try:
-            body = await run_extraction(file, customer if customer is not None else customer_query, known)
+            form = await request.form()   # already read for the parameters above: only counts the parts
+            body = await run_extraction(form, file, file2, customer if customer is not None else customer_query,
+                                        known)
             response = JSONResponse(body)
         except BaseException as exc:
             if not is_error(exc):
@@ -318,8 +353,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.scope[LOG_KEY] = {**known, "result": error.code}
             return error_response(error)
         finally:
-            if file is not None:
-                await file.close()
+            for upload in (file, file2):
+                if upload is not None:
+                    await upload.close()
         totals = body.get("totals") or {}
         request.scope[LOG_KEY] = {**known, "result": body.get("status"), "lines": totals.get("lines"),
                                   "units": totals.get("quantity")}

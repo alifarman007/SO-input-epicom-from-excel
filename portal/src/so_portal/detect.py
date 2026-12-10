@@ -142,6 +142,10 @@ class Detection:
 WALMART_SHEET = "store summary"   # the Walmart extractor needs it
 WALMART_MORE = ("pack details - is", "store list", "item info", "online summary")
 AMAZON_SHEETS = ("vendor central excel output", "vendor central feedback")
+# Uniqlo (GU) sends two exports: the Raw Material Order List Report ("ExcelOut(Color)", the sheet the
+# extractor reads, next to Yarn / Fabric / Trim) and the Finished Goods Order List ("ExcelOut(PO)" + "ExcelOut(DO)")
+UNIQLO_SHEETS = ("excelout(color)", "excelout(po)")
+UNIQLO_MORE = ("excelout(yarn)", "excelout(fabric)", "excelout(trim)", "excelout(do)")
 
 
 def normalise(name: str) -> str:
@@ -160,6 +164,9 @@ def detect_customer(sheets: list[str]) -> Detection:
     po_sheets = sum(name[:1].isdecimal() for name in names)        # "87804- GRP", "87808 ONL"
     if po_sheets and any(re.sub(r"[^a-z0-9]", "", name).startswith("sku") for name in names):
         scores["dunnes"] = 1 + po_sheets
+    compact = [name.replace(" ", "") for name in names]             # "ExcelOut (PO)" too
+    if any(name in compact for name in UNIQLO_SHEETS):
+        scores["uniqlo"] = sum(name in compact for name in UNIQLO_SHEETS + UNIQLO_MORE)
     candidates = sorted(scores, key=lambda customer: -scores[customer])
     note = None
     if "asin data" in names and "amazon" not in scores:

@@ -1,4 +1,4 @@
-"""The three customers, the Amazon master data cache, and run(customer, data, name) -> report."""
+"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2]) -> report."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 
 import dunnes_so
 import so_builder
+import uniqlo_so
 import walmart_so
 from dunnes_so.excel import UNSUPPORTED_SUFFIXES as DUNNES_REFUSED_SUFFIXES
 from so_builder.master import master_files
@@ -31,11 +32,12 @@ class Customer:
     formats: frozenset[str]         # sniffed workbook formats its extractor reads
     extra_fields: tuple[str, ...]   # order-line fields besides style, colour, size, delivery_date, quantity
     tool: str
+    file2: str | None = None        # the second file, for a customer that sends two (field 'file2')
 
     def info(self) -> dict[str, Any]:
         """The entry in GET /api/customers."""
-        return {"id": self.id, "name": self.name, "file": self.file, "extensions": list(self.extensions),
-                "extra_fields": list(self.extra_fields)}
+        return {"id": self.id, "name": self.name, "file": self.file, "file2": self.file2,
+                "extensions": list(self.extensions), "extra_fields": list(self.extra_fields)}
 
 
 CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
@@ -47,7 +49,12 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
              f"dunnes-so {dunnes_so.__version__}"),
     Customer("walmart", "Walmart", "AEX file (Store Summary + Pack Details sheets)", "a Walmart AEX file",
              (".xlsx", ".xlsm"), frozenset({"xlsx"}), ("source",), f"walmart-so {walmart_so.__version__}"),
+    Customer("uniqlo", "Uniqlo", "Raw Material Order List Report (sheet 'ExcelOut(Color)')",
+             "a Uniqlo Raw Material / Finished Goods Order List", (".xlsx", ".xlsm", ".xls"),
+             frozenset({"xlsx", "xls"}), ("order_plan_number",), f"uniqlo-so {uniqlo_so.__version__}",
+             file2="Finished Goods Order List (sheet 'ExcelOut(PO)')"),
 )}
+READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
 MASTER_HINT = ("The Amazon master data on the server must be fixed: put the ASIN master file in the master "
                "data folder (SO_PORTAL_AMAZON_MASTER), then try again.")
@@ -80,18 +87,46 @@ def choose_customer(detection: Detection, chosen: str | None) -> tuple[Customer,
         return CUSTOMERS[detection.customer], True
     if detection.candidates and chosen not in detection.candidates:
         others = [CUSTOMERS[c] for c in detection.candidates]
-        hint = (f"Choose {others[0].name} (or Auto-detect) and upload it again." if len(others) == 1 else
+        hint = (f"Choose {others[0].name} and upload it again." if len(others) == 1 else
                 f"Choose the right customer ({' or '.join(c.name for c in others)}) and upload it again.")
         raise PortalError("WRONG_CUSTOMER", f"This file looks like {' or '.join(c.kind for c in others)}, but "
                                             f"{CUSTOMERS[chosen].name} was chosen.", 422, hint)
     return CUSTOMERS[chosen], False
 
 
+def check_second_file(customer: Customer, detection: Detection, file_name: str) -> None:
+    """WRONG_CUSTOMER when the second file of a two-file customer clearly belongs to another customer."""
+    if detection.candidates and customer.id not in detection.candidates:
+        other = CUSTOMERS[detection.candidates[0]]
+        raise PortalError("WRONG_CUSTOMER", f"The second file '{file_name}' looks like {other.kind}, not like "
+                                            f"{customer.kind}.", 422, _both_hint(customer), file=file_name)
+
+
+def missing_second_file(customer: Customer, file_name: str) -> PortalError:
+    """NO_FILE: a two-file customer (Uniqlo) was sent one file."""
+    return PortalError("NO_FILE", f"{customer.name} needs two files, the {_label(customer.file)} and the "
+                                  f"{_label(customer.file2 or '')}, but only '{file_name}' was sent. Send the other "
+                                  "one in the field 'file2'.", 400, _both_hint(customer), file=file_name)
+
+
+def one_file_only(customer: Customer, file_name: str) -> PortalError:
+    """BAD_REQUEST: a second file ('file2') was sent for a customer that sends one file."""
+    return PortalError("BAD_REQUEST", f"{customer.name} sends one file, but a second file ('{file_name}') was sent "
+                                      "in the field 'file2'.", 400,
+                       "Send only the order file, in the field 'file'. 'file2' is for Uniqlo's second file.")
+
+
+def _both_hint(customer: Customer) -> str:
+    return (f"Choose both {customer.name} files ({_label(customer.file)} and {_label(customer.file2 or '')}) and "
+            "upload them together.")
+
+
 def _not_detected(detection: Detection) -> PortalError:
     shown = ", ".join(f"'{s}'" for s in detection.sheets[:10]) or "none"
     if len(detection.sheets) > 10:
         shown += f" and {len(detection.sheets) - 10} more"
-    hint = "Choose the customer (Amazon, Dunnes Stores or Walmart) and upload it again."
+    every = [c.name for c in CUSTOMERS.values()]
+    hint = f"Choose the customer ({', '.join(every[:-1])} or {every[-1]}) and upload it again."
     if detection.candidates:
         names = " and ".join(CUSTOMERS[c].name for c in detection.candidates)
         message = f"The sheet names fit more than one customer ({names}), so the customer cannot be chosen " \
@@ -107,8 +142,9 @@ def _not_detected(detection: Detection) -> PortalError:
 def check_format(customer: Customer, kind: str, file_name: str) -> None:
     """UNSUPPORTED_FORMAT when the customer's extractor cannot read this workbook format."""
     if kind not in customer.formats:
+        readable = " or ".join(READ_AS[f] for f in READ_AS if f in customer.formats)
         raise PortalError("UNSUPPORTED_FORMAT", f"'{file_name}' is {FORMAT_NAMES[kind]}; {customer.name} files "
-                                                "can only be read as .xlsx.", 415,
+                                                f"can only be read as {readable}.", 415,
                           "Open it in Excel, choose File > Save As > Excel Workbook (*.xlsx), and upload the "
                           ".xlsx file.")
 
@@ -191,13 +227,16 @@ class Registry:
             entries[customer.id] = entry
         return entries
 
-    def run(self, customer_id: str, data: bytes, name: str) -> dict[str, Any]:
+    def run(self, customer_id: str, data: bytes, name: str, data2: bytes | None = None,
+            name2: str | None = None) -> dict[str, Any]:
         """The extractor's report (unchanged). Blocking: call it in a worker thread.
 
+        ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo).
         InputFileError -> INVALID_FILE, MasterDataError -> MASTER_DATA_ERROR; any other exception is
         raised as is (the caller turns it into INTERNAL_ERROR).
         """
         customer = CUSTOMERS[customer_id]
+        shown = f"{name} + {name2}" if name2 else name
         try:
             if customer_id == "amazon":
                 return so_builder.build_sales_orders(data, master=self.master.get(), name=name)
@@ -205,13 +244,24 @@ class Registry:
                 report = dunnes_so.extract_orders(data, name=_dunnes_name(name))
                 # the report shows the uploaded name, as for the other customers (same key order)
                 return report if report.get("file") == name else {**report, "file": name}
+            if customer_id == "uniqlo":
+                # the two files may come in either order: uniqlo_so tells them apart by their sheets
+                return uniqlo_so.extract_orders(data, data2 if data2 is not None else b"",
+                                                raw_material_name=name, finished_goods_name=name2)
             return walmart_so.extract_orders(data, name=name)
         except so_builder.MasterDataError as exc:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
                               file=name) from exc
-        except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError) as exc:
-            raise PortalError("INVALID_FILE", str(exc), 422, f"Check that this is {customer.kind}.",
-                              customer=customer_id, file=name) from exc
+        except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
+                uniqlo_so.UniqloError) as exc:
+            hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
+                    f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
+            raise PortalError("INVALID_FILE", str(exc), 422, hint, customer=customer_id, file=shown) from exc
+
+
+def _label(file: str) -> str:
+    """'Finished Goods Order List (sheet 'ExcelOut(PO)')' -> 'Finished Goods Order List'."""
+    return file.split(" (")[0]
 
 
 def _dunnes_name(name: str) -> str:

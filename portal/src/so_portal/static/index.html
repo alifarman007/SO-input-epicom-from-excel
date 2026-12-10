@@ -3,19 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>SO Portal</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231565c0'/%3E%3Crect x='8' y='9' width='16' height='3' rx='1.5' fill='white'/%3E%3Crect x='8' y='14.5' width='16' height='3' rx='1.5' fill='white' fill-opacity='.75'/%3E%3Crect x='8' y='20' width='10' height='3' rx='1.5' fill='white' fill-opacity='.5'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a86'/%3E%3Crect x='8' y='9' width='16' height='3' rx='1.5' fill='white'/%3E%3Crect x='8' y='14.5' width='16' height='3' rx='1.5' fill='white' fill-opacity='.75'/%3E%3Crect x='8' y='20' width='10' height='3' rx='1.5' fill='white' fill-opacity='.5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
+<div class="shell">
+  <!-- Left menu. The other apps are listed but not active yet: give an item an href to link it to its own software. -->
+  <aside class="side" aria-label="Epic Group apps">
+    <div class="side-brand">
+      <span class="mark"><img src="/static/epic-logo.png" alt="Epic Group" width="80" height="45"></span>
+      <div class="side-brand-text">
+        <span class="side-title">SO Portal</span>
+        <span class="side-sub">Sales Order Portal</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="Apps">
+      <a class="nav-item" aria-disabled="true" title="Home: link coming soon">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19z"/></svg>
+        <span class="nav-label">Home</span>
+      </a>
+
+      <details class="nav-group" open>
+        <summary class="nav-item">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3.5 4 5.8 2.8 10l3.2 1.2V20.5h12V11.2l3.2-1.2L20 5.8 15 3.5c-.4 1.6-1.6 2.6-3 2.6S9.4 5.1 9 3.5z"/></svg>
+          <span class="nav-label">BOM Cockpit</span>
+          <span class="nav-chev" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="m7 10 5 5 5-5"/></svg></span>
+        </summary>
+        <div class="nav-sub">
+          <a class="nav-subitem" aria-disabled="true" title="Link coming soon">Create BOM</a>
+          <a class="nav-subitem" aria-disabled="true" title="Link coming soon">All BOMs</a>
+          <a class="nav-subitem" aria-disabled="true" title="Link coming soon">Gold BOMs</a>
+          <a class="nav-subitem" aria-disabled="true" title="Link coming soon">Styles</a>
+          <a class="nav-subitem" aria-disabled="true" title="Link coming soon">Epicoms BOMs</a>
+        </div>
+      </details>
+
+      <a class="nav-item" aria-disabled="true" title="Internal Costing AI: link coming soon">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4.5 11.6 9 16 10.5 11.6 12 10 16.5 8.4 12 4 10.5 8.4 9zM17.5 3v4M15.5 5h4M17 15.5v4M15 17.5h4"/></svg>
+        <span class="nav-label">Internal Costing AI</span>
+        <span class="nav-chev" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="m10 7 5 5-5 5"/></svg></span>
+      </a>
+
+      <a class="nav-item is-active" href="/" aria-current="page">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 4.5H7A1.5 1.5 0 0 0 5.5 6v13.5A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V6A1.5 1.5 0 0 0 17 4.5h-1.5M9 3h6v3H9zM9 11h6M9 14.5h6M9 18h3.5"/></svg>
+        <span class="nav-label">Sales Order</span>
+      </a>
+
+      <a class="nav-item is-soon" aria-disabled="true" title="Model costing: coming soon">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5 19.5 7.7v8.6L12 20.5l-7.5-4.2V7.7zM12 12l7.5-4.3M12 12v8.5M12 12 4.5 7.7"/></svg>
+        <span class="nav-label">Model costing</span>
+        <span class="nav-tag">Coming soon</span>
+      </a>
+      <a class="nav-item is-soon" aria-disabled="true" title="Pre-costing: phase 2">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3.5h10A1.5 1.5 0 0 1 18.5 5v14a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5zM8.5 7h7v3h-7zM8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01"/></svg>
+        <span class="nav-label">Pre-costing</span>
+        <span class="nav-tag">Phase 2</span>
+      </a>
+      <a class="nav-item is-soon" aria-disabled="true" title="Analytics: phase 2">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12zM15 3.8A8.5 8.5 0 0 1 20.2 9H15z"/></svg>
+        <span class="nav-label">Analytics</span>
+        <span class="nav-tag">Phase 2</span>
+      </a>
+    </nav>
+
+    <div class="side-user">
+      <span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg></span>
+      <div class="side-user-text">
+        <span class="side-user-name">Local user</span>
+        <span class="side-user-sub">No sign-in</span>
+      </div>
+      <span class="side-gear" aria-hidden="true" title="Settings: coming soon"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
+    </div>
+  </aside>
+
 <div class="page">
   <header class="top">
     <div class="brand">
-      <span class="mark"><img src="/static/epic-logo.png" alt="Epic Group" width="80" height="45"></span>
       <div>
-        <h1>SO Portal</h1>
+        <p class="eyebrow">Epic Group</p>
+        <h1>Sales Order</h1>
         <p class="sub">Customer order Excel → order lines (JSON) for the ERP</p>
       </div>
     </div>
@@ -30,7 +100,8 @@
           <p><span class="method">POST</span> <code id="api-url">/api/extract</code> <span class="muted">multipart/form-data</span></p>
           <dl class="api-fields">
             <dt><code>file</code></dt><dd>The order workbook (required).</dd>
-            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code> or <code>walmart</code>.</dd>
+            <dt><code>file2</code></dt><dd>Uniqlo only: its second file. Uniqlo sends the Raw Material Order List Report and the Finished Goods Order List, in either order.</dd>
+            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code> or <code>uniqlo</code>.</dd>
           </dl>
           <pre class="code" id="api-curl">curl -F "file=@order.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract</pre>
           <p class="muted small">In Windows PowerShell type <code>curl.exe</code> instead of <code>curl</code>.</p>
@@ -48,14 +119,14 @@
       <fieldset class="field" id="customer-set">
         <legend class="label">Customer</legend>
         <div class="seg" id="customer-options"></div>
-        <p class="hint" id="customer-hint">The customer is recognised from the sheet names.</p>
+        <p class="hint" id="customer-hint">Choose the customer first.</p>
       </fieldset>
 
       <div class="drop" id="drop" role="button" tabindex="0" aria-disabled="false">
         <svg class="drop-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
           <path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <span class="drop-title">Drop the Excel file here, or <span class="link">click to choose</span></span>
+        <span class="drop-title" id="drop-title">Drop the Excel file here, or <span class="link">click to choose</span></span>
         <span class="drop-types" id="drop-types">.xlsx · .xlsm · .xlsb · .xls · .ods · up to 50 MB</span>
       </div>
       <input type="file" id="file-input" hidden>
@@ -89,6 +160,7 @@
   </main>
 
   <footer class="foot">Files are processed in memory and never stored.</footer>
+</div>
 </div>
 </body>
 </html>

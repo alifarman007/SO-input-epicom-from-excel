@@ -26,6 +26,8 @@ WALMART_3250 = ROOT / "walmart" / "input" / ("FL 3250-WN CORE DENIM SHORT - 1010
                                              "10 27 2026 Final.xlsx")
 WALMART_2517 = ROOT / "walmart" / "input" / "FL 2517 - WA CARGO SKIRT - EPIC DESIGNERS LTD 6 23 2026.xlsx"
 WALMART_LOCK = WALMART_3250.with_name("~$" + WALMART_3250.name)
+UNIQLO_RM = ROOT / "uniqlo" / "data" / "input" / "RawMaterialOrderListReport - 2026-12-10T132345.195 1.xlsx"
+UNIQLO_FG = ROOT / "uniqlo" / "data" / "input" / "FinishedGoodsOrderList (97) 1.xls"     # a real BIFF .xls
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
@@ -69,6 +71,40 @@ def amazon_commit(rows: list[list[Any]] | None = None) -> bytes:
     """A small Amazon Order Commit workbook: 10 x B0TEST0001 and 5 x B0TEST0002 on DAY."""
     rows = rows if rows is not None else [["B0TEST0001", "ST100", 10, DAY], ["B0TEST0002", "ST100", 5, DAY]]
     return workbook({"Intro": [["Amazon"]], COMMIT_SHEET: [COMMIT_HEADER, *rows]})
+
+
+UNIQLO_RM_HEADER = ["Order No.", "Document Status", "Order Plan Number", "Sample Code", "Contracted ETD", "Color Code",
+                    "Color", "Order Qty(pcs)"]
+UNIQLO_FG_HEADER = ["Order No.", "Document Status", "Order Plan Number", "Contracted ETD", "Color Code", "Color",
+                    "Size Code", "Size", "Sample Code", "Order Qty(pcs)"]
+
+
+def uniqlo_rm() -> bytes:
+    """A small Uniqlo Raw Material Order List Report: order plan 101 NAVY, 30 pcs, ETD DAY."""
+    return workbook({"ExcelOut(Yarn)": [["Yarn Order Info"]], "ExcelOut(Fabric)": [["Fabric Order Info"]],
+                     "ExcelOut(Color)": [["Color Order Info"], UNIQLO_RM_HEADER,
+                                         ["C6027-000001-001", "New", 101.0, "60337N001A", DAY, "69", "NAVY", 30.0]],
+                     "ExcelOut(Trim)": [["Trim Order Info"]]})
+
+
+def uniqlo_fg() -> bytes:
+    """A small Uniqlo Finished Goods Order List: order plan 101 NAVY S 12 + M 18."""
+    return workbook({"ExcelOut(PO)": [["PO Info"], UNIQLO_FG_HEADER,
+                                      ["P6027-000001-001", "New", 101, DAY, "69", "NAVY", "003", "S", "60337N001A", 12.0],
+                                      ["P6027-000001-001", "New", 101, DAY, "69", "NAVY", "004", "M", "60337N001A", 18.0]],
+                     "ExcelOut(DO)": [["DO Info"]]})
+
+
+def upload2(client: TestClient, first: tuple[str, bytes | Path], second: tuple[str, bytes | Path] | None,
+            customer: str | None = "auto", **kwargs: Any):
+    """POST /api/extract with 'file' and (when given) 'file2', each (name, path or bytes)."""
+    def part(name: str, data: bytes | Path) -> tuple[str, bytes]:
+        return (name, data.read_bytes() if isinstance(data, Path) else data)
+    files = {"file": part(*first)}
+    if second is not None:
+        files["file2"] = part(*second)
+    form = {} if customer is None else {"customer": customer}
+    return client.post("/api/extract", files=files, data=form, **kwargs)
 
 
 def write_master(folder: Path, rows: list[list[Any]] = MASTER_ROWS, *, mtime: float | None = None) -> Path:
