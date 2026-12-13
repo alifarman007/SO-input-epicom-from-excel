@@ -32,7 +32,7 @@ def format_summary(report: dict[str, Any], output: Path | None = None, *, max_is
                          f" {day['quantity']:>10,} units")
     totals = report["totals"]
     lines.append(f"  {'Total':<12}: {totals['lines']:,} lines, {totals['quantity']:,} units, {totals['styles']} styles, "
-                 f"{totals['delivery_dates']} delivery dates")
+                 f"{totals['delivery_dates']} in-store dates")
     lines.append("Checks  : " + "  ".join(f"{c['check']} {c['status']}" for c in report["validation"]["checks"]))
     lines.append(f"Status  : {'PASS - ' if report['status'] == 'PASS' else ''}{report['message']}")
     for kind, items in (("FAIL", report["validation"]["failures"]), ("ERROR", report["errors"]),

@@ -315,7 +315,7 @@ def build_report(file_name: str, ex: Extraction) -> dict[str, Any]:
     dates = sorted({o["delivery_date"] for o in orders if o["delivery_date"]})
     undated = sum(o["quantity"] for o in orders if not o["delivery_date"])
     span = f" ({dates[0]} to {dates[-1]})" if len(dates) > 1 else (f" ({dates[0]})" if dates else "")
-    summary = (f"{len(orders):,} order lines, {total:,} units, {len(styles)} styles, {len(dates)} delivery "
+    summary = (f"{len(orders):,} order lines, {total:,} units, {len(styles)} styles, {len(dates)} in-store "
                f"dates{span}: " + ", ".join(f"{LABELS[s['source']]} {s['quantity']:,}" for s in sources) + ".")
     status = PASS if not errors and not failures else CHECK_FAILED
     if status == PASS:
@@ -323,7 +323,7 @@ def build_report(file_name: str, ex: Extraction) -> dict[str, Any]:
     else:
         parts = ([f"{len(failures)} check failure(s)"] if failures else []) + ([f"{len(errors)} error(s)"] if errors else [])
         message = (f"CHECK FAILED: {' and '.join(parts)}. {summary}"
-                   + (f" {undated:,} units have no delivery date." if undated else "")
+                   + (f" {undated:,} units have no in-store date." if undated else "")
                    + " See validation.failures and errors.")
 
     return {

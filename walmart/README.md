@@ -10,7 +10,7 @@ CHECK FAILED check of the result against the file's own totals.
 | `style`         | `Supplier Stock` of the pack / REPL line (plus sizes have their own, e.g. `HQ272801AP`) |
 | `colour`        | `Color`, upper case                                                         |
 | `size`          | `Size`, upper case; written as on **Item Info** when the AEX spells it another way (`LP(10/12) Plus` -> `L(10/12) PLUS`, warning `SIZE_RENAMED`) |
-| `delivery_date` | the **in-store date**: Initial Set = the Store Summary `In-Store date` the pack is given to; REPL = the table's `REPL Date` |
+| `delivery_date` | the **in-store date**: Initial Set = the Store Summary `In-Store date` the pack is given to; REPL = the table's `REPL Date`. The real delivery date (in-store date minus a days gap, 80 by default) is set in the [portal](../portal/) |
 | `quantity`      | Initial Set = `Ratio` x packs on that date; REPL = `Repl Quantity`; added up per line |
 
 This is the backend only; an API can call `extract_orders()` (see below). No third-party package is
@@ -40,7 +40,7 @@ This writes `output/<file name>_orders.json` and prints:
   Store REPL  : 2027-04-26     55,488 units
   Store REPL  : 2027-05-24     45,672 units
   Online REPL : 2027-03-29      2,400 units
-  Total       : 283 lines, 313,072 units, 16 styles, 4 delivery dates
+  Total       : 283 lines, 313,072 units, 16 styles, 4 in-store dates
 Checks  : a PASS  b PASS  c PASS  d PASS  e PASS  f PASS  g PASS
 Status  : PASS - 283 order lines, 313,072 units, ... All checks passed.
 ```

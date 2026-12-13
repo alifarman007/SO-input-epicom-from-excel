@@ -1,5 +1,6 @@
 /* SO Portal page: upload a customer order Excel file, show the order lines, assign each line to one of
-   the buyer's file numbers, and give the JSON (with file_no on every line).
+   the buyer's file numbers, and give the JSON (with file_no on every line). Walmart only: its file has
+   in-store dates; a pop-up on Assign asks for the days gap that gives the delivery dates.
    Plain JavaScript, no build step, no external requests. Server and file data never go into
    innerHTML: the DOM is built with createElement / textContent only. */
 "use strict";
@@ -18,6 +19,11 @@
   const FILE_LIST_TIMEOUT_MS = 30000;      // the server waits up to 20 s for the CIMS file list service
   const MAX_PICK_OPTIONS = 500;            // file numbers listed at once in the picker (type to narrow)
   const MB = 1024 * 1024;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  // Customers whose file gives the in-store date, not the delivery date: delivery date = in-store date minus the
+  // days gap. The pop-up on Assign starts with this many days.
+  const DAYS_GAP = { __proto__: null, walmart: 80 };
+  const MAX_DAYS_GAP = 365;
 
   // Built-in copy of GET /api/customers (default limit 50 MB), used until (or if) that call answers.
   // A customer with file2 (Uniqlo) sends two files; the page then takes both.
@@ -86,6 +92,12 @@
   /** "Finished Goods Order List (sheet 'ExcelOut(PO)')" -> "Finished Goods Order List". */
   const fileLabel = (file) => String(file || "").split(" (")[0];
   const sameFile = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+  // Dates are "YYYY-MM-DD" texts, counted in UTC so that a clock change never moves a date.
+  const isIsoDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v));
+  const daysBefore = (iso, days) => new Date(Date.parse(iso) - days * DAY_MS).toISOString().slice(0, 10);
+  const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
+  const popupOpen = () => Boolean(document.querySelector("dialog[open]"));
 
   // ---------------------------------------------------------------- page elements and state
 
@@ -237,7 +249,7 @@
   const openPicker = () => { if (!state.busy) els.fileInput.click(); };
 
   function takeFiles(files, isFolder) {
-    if (state.busy || !files.length) return;
+    if (state.busy || popupOpen() || !files.length) return;
     if (!confirmDiscard()) return;           // keep the file numbers assigned on screen
     let list = files.slice(0, 2);
     // A two-file customer (Uniqlo): a single file is added to the one already chosen.
@@ -520,9 +532,10 @@
     const status = String(report.status || "");
     if (status === "PASS") setBanner("pass", "PASS — ready for the ERP", report.message);
     else setBanner("warn", `${status || "CHECK FAILED"} — check the problems below before using these lines`, report.message);
-    const orders = report.orders;
+    const daysGap = DAYS_GAP[report.customer] || 0;  // 0: the file gives the delivery date itself
+    const orders = daysGap ? report.orders.map(inStoreLine) : report.orders;
     const view = {
-      report, orders, cols: columnsFor(orders),
+      report, orders, daysGap, cols: columnsFor(orders),
       allUnits: orders.reduce((sum, o) => sum + quantityOf(o), 0),
       matches: null, matchUnits: 0, query: "", shown: 0, search: null,
       // file numbers: fileNo[i] is the file number of orders[i] (null = not assigned yet)
@@ -538,12 +551,20 @@
       version: 0, jsonVersion: -1, jsonText: null, shownVersion: -1, savedVersion: 0,
     };
     state.view = view;
-    els.result.replaceChildren(...[factsEl(view), undatedNote(orders), problemsEl(report), tabsEl(view)].filter(Boolean));
+    els.result.replaceChildren(...[factsEl(view), undatedNote(view), problemsEl(report), tabsEl(view)].filter(Boolean));
     renderRows(view, true);
     if (orders.length) {
       updateProgress(view);
       loadFileNumbers(view, state.buyers.get(String(report.customer || "")) || "", false);
     }
+  }
+
+  /** A Walmart line as the page keeps it: the date in the file is the in-store date; the delivery date is
+      set together with the file number. */
+  function inStoreLine(order) {
+    if (!isObject(order)) return order;
+    return Object.fromEntries(Object.entries(order).flatMap(([key, value]) =>
+      (key === "delivery_date" ? [[key, null], ["in_store_date", value]] : [[key, value]])));
   }
 
   function factsEl(view) {
@@ -564,17 +585,19 @@
     const totals = isObject(report.totals) ? report.totals : { lines: view.orders.length, quantity: view.allUnits };
     for (const [key, value] of Object.entries(totals)) {
       if (key === "undated_quantity" && !(Number(value) > 0)) continue;
-      items.push(fact(TOTAL_LABELS[key] || humanise(key), fmtValue(value), "fact-num"));
+      const label = view.daysGap && key === "delivery_dates" ? "In-store dates" : TOTAL_LABELS[key] || humanise(key);
+      items.push(fact(label, fmtValue(value), "fact-num"));
     }
     return h("dl", { className: "facts" }, items);
   }
 
   const fact = (label, value, className) => h("div", { className: `fact ${className}` }, h("dt", {}, label), h("dd", {}, value));
 
-  function undatedNote(orders) {
+  function undatedNote(view) {
+    const [key, name] = view.daysGap ? ["in_store_date", "in-store date"] : ["delivery_date", "delivery date"];
     let count = 0;
-    for (const o of orders) if (isObject(o) && o.delivery_date == null) count += 1;
-    return count ? h("p", { className: "note" }, `${plural(count, "line has", "lines have")} no delivery date in the file.`) : null;
+    for (const o of view.orders) if (isObject(o) && o[key] == null) count += 1;
+    return count ? h("p", { className: "note" }, `${plural(count, "line has", "lines have")} no ${name} in the file.`) : null;
   }
 
   // ---------------------------------------------------------------- problems
@@ -670,8 +693,9 @@
     if (has("po")) cols.push({ key: "po", label: "PO" });
     if (has("order_plan_number")) cols.push({ key: "order_plan_number", label: "Order plan" });
     if (has("source")) cols.push({ key: "source", label: "Source", display: (v) => SOURCE_LABELS[v] || v });
-    cols.push({ key: "style", label: "Style" }, { key: "colour", label: "Colour" }, { key: "size", label: "Size" },
-      { key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
+    cols.push({ key: "style", label: "Style" }, { key: "colour", label: "Colour" }, { key: "size", label: "Size" });
+    if (has("in_store_date")) cols.push({ key: "in_store_date", label: "In-store date" });
+    cols.push({ key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
     return cols;
   }
 
@@ -698,15 +722,18 @@
     for (const col of view.cols) {
       const td = tr.appendChild(document.createElement("td"));
       if (col.num) td.className = "num";
-      const text = isObject(order) ? cellText(col, order) : null;
-      if (text != null) td.textContent = text;
-      else td.append(Object.assign(document.createElement("span"), { className: "none", textContent: "—" }));
+      setCell(td, isObject(order) ? cellText(col, order) : null);
     }
     const file = tr.appendChild(document.createElement("td"));
     file.className = "file-cell";
     setFileCell(file, view.fileNo[index]);
     view.rowEls.set(index, tr);
     return tr;
+  }
+
+  function setCell(td, text) {
+    if (text != null) td.textContent = text;
+    else td.replaceChildren(Object.assign(document.createElement("span"), { className: "none", textContent: "—" }));
   }
 
   function setFileCell(td, fileNo) {
@@ -852,7 +879,7 @@
     ui.progress = h("p", { className: "assign-progress-text" });
     ui.selection = h("p", { className: "assign-selection" });
     ui.assign = h("button", { type: "button", className: "btn btn-primary", disabled: true,
-      onclick: () => assignSelected(view, view.picked) }, "Assign");
+      onclick: () => startAssign(view) }, "Assign");
     ui.remove = h("button", { type: "button", className: "btn", disabled: true,
       onclick: () => assignSelected(view, null) }, "Remove file no");
     ui.clear = h("button", { type: "button", className: "btn btn-quiet", disabled: true, onclick: () => {
@@ -1008,7 +1035,7 @@
           if (fileNo) { e.preventDefault(); choose(fileNo); }
         } else if (view.picked && view.selectedCount) {
           e.preventDefault();             // a second Enter assigns the chosen file number
-          assignSelected(view, view.picked);
+          startAssign(view);
         }
       } else if (e.key === "Escape" && !ui.options.hidden) {
         e.preventDefault();
@@ -1187,47 +1214,79 @@
 
   // ---- assigning
 
-  /** Give the selected lines this file number (null: remove their file number). One step can be undone. */
-  function assignSelected(view, fileNo) {
+  /** Assign was pressed. Walmart: the pop-up asks for the days gap first. */
+  function startAssign(view) {
+    if (!view.picked || !view.selectedCount) return;
+    if (view.daysGap) askDaysGap(view, view.picked);
+    else assignSelected(view, view.picked);
+  }
+
+  /** Give the selected lines this file number (null: remove their file number). One step can be undone.
+      Walmart: ``dates`` (in-store date -> delivery date) sets their delivery dates too. */
+  function assignSelected(view, fileNo, dates) {
     const indexes = selectedIndexes(view);
     if (!indexes.length || (fileNo !== null && !fileNo)) return;
     const before = indexes.map((i) => view.fileNo[i]);
+    const datesBefore = view.daysGap ? indexes.map((i) => deliveryOf(view, i)) : null;
     let moved = 0;
     let removed = 0;
     let units = 0;
+    let undated = 0;
     for (const i of indexes) {
       const old = view.fileNo[i];
       if (old && fileNo && old !== fileNo) moved += 1;
       if (old && !fileNo) removed += 1;
       units += quantityOf(view.orders[i]);
       view.fileNo[i] = fileNo;
+      if (view.daysGap) {
+        setDelivery(view, i, (dates && isObject(view.orders[i]) && dates.get(view.orders[i].in_store_date)) || null);
+        if (fileNo && !deliveryOf(view, i)) undated += 1;
+      }
     }
-    view.undo = { indexes, before };
+    view.undo = { indexes, before, datesBefore };
     setSelection(view, indexes, false);
     view.anchor = -1;
+    const given = [...new Set(dates ? dates.values() : [])].sort();
     const message = fileNo
       ? `${fileNo} given to ${plural(indexes.length, "line", "lines")} (${plural(units, "unit", "units")})`
-        + `${moved ? `; ${nf.format(moved)} of them had another file number` : ""}.`
-      : `File number removed from ${plural(removed, "line", "lines")}.`;
+        + `${moved ? `; ${nf.format(moved)} of them had another file number` : ""}`
+        + `${given.length ? `; delivery ${given.length === 1 ? "date" : "dates"} ${given.join(", ")}` : ""}`
+        + `${undated ? `; no delivery date for ${plural(undated, "line", "lines")} without an in-store date` : ""}.`
+      : `File number${view.daysGap ? " and delivery date" : ""} removed from ${plural(removed, "line", "lines")}.`;
     changedFileNumbers(view, message, true);
   }
 
   function undoLast(view) {
     const undo = view.undo;
     if (!undo || state.view !== view) return;
-    undo.indexes.forEach((i, k) => { view.fileNo[i] = undo.before[k]; });
+    undo.indexes.forEach((i, k) => {
+      view.fileNo[i] = undo.before[k];
+      if (undo.datesBefore) setDelivery(view, i, undo.datesBefore[k]);
+    });
     view.undo = null;
     setSelection(view, selectedIndexes(view), false);
     setSelection(view, undo.indexes, true);     // selected again, to give them another file number
     changedFileNumbers(view, `Undone: ${plural(undo.indexes.length, "line is", "lines are")} back as before, and selected.`, false);
   }
 
+  // Walmart: the delivery date of a line (null = not set yet)
+  const deliveryOf = (view, i) => (isObject(view.orders[i]) ? view.orders[i].delivery_date : null);
+  const setDelivery = (view, i, date) => { if (isObject(view.orders[i])) view.orders[i].delivery_date = date; };
+
   /** After a change of the file numbers: counts, rows on screen, JSON, status line. */
   function changedFileNumbers(view, message, canUndo) {
     view.version += 1;
+    if (view.daysGap) view.search = null;       // the filter also finds the delivery dates, which just changed
     updateProgress(view);
-    if (view.show !== "all" || view.query) applyFilter(view);    // lines may leave or join what is shown
-    else for (const [i, tr] of view.rowEls) setFileCell(tr.lastChild, view.fileNo[i]);
+    if (view.show !== "all" || view.query) {
+      applyFilter(view);                        // lines may leave or join what is shown
+    } else {
+      const dateCell = 1 + view.cols.findIndex((c) => c.key === "delivery_date");
+      for (const [i, tr] of view.rowEls) {
+        setFileCell(tr.lastChild, view.fileNo[i]);
+        if (view.daysGap) setCell(tr.children[dateCell], deliveryOf(view, i));
+      }
+    }
     updateAssignUi(view);
     const ui = view.ui;
     ui.status.replaceChildren(message, canUndo
@@ -1292,6 +1351,111 @@
       + "downloaded yet (JSON tab). Discard these file numbers and continue?");
   }
 
+  // ---------------------------------------------------------------- Walmart: the days gap pop-up
+
+  /** Ask how many days before the in-store date the goods are delivered, one row per in-store date of the
+      selected lines: in store (read only) | days gap | delivery date. OK assigns; Cancel and Escape change nothing. */
+  function askDaysGap(view, fileNo) {
+    const gaps = new Map();       // in-store date -> the days gap its lines have now (null: none, or not all the same)
+    let undated = 0;
+    for (const i of selectedIndexes(view)) {
+      const inStore = isObject(view.orders[i]) ? view.orders[i].in_store_date : null;
+      if (!isIsoDate(inStore)) { undated += 1; continue; }
+      const delivery = deliveryOf(view, i);
+      const gap = delivery ? daysBetween(delivery, inStore) : null;
+      gaps.set(inStore, gaps.has(inStore) && gaps.get(inStore) !== gap ? null : gap);
+    }
+    const rows = [...gaps.keys()].sort().map((inStore) => gapRow(inStore, gaps.get(inStore) ?? view.daysGap));
+    if (!rows.length) { assignSelected(view, fileNo, new Map()); return; }   // no in-store date to count from
+
+    const dialog = h("dialog", { className: "gap-dialog", "aria-labelledby": "gap-title" },
+      h("form", { method: "dialog" },
+        h("h2", { id: "gap-title" }, `Assign ${fileNo} to ${plural(view.selectedCount, "line", "lines")}`),
+        h("p", { className: "gap-note" }, "Delivery date = in-store date minus the days gap."),
+        h("div", { className: "gap-rows" }, h("table", { className: "gap-table" },
+          h("thead", {}, h("tr", {}, ["In store", "Days gap", "Delivery date"].map((t) => h("th", { scope: "col" }, t)))),
+          h("tbody", {}, rows.map((row) => row.el)))),
+        undated ? h("p", { className: "gap-note is-warn" },
+          `${plural(undated, "selected line has", "selected lines have")} no in-store date, so no delivery date.`) : null,
+        h("div", { className: "gap-actions" },
+          h("button", { type: "button", className: "btn gap-cancel", onclick: () => dialog.close() }, "Cancel"),
+          h("button", { type: "submit", className: "btn btn-primary gap-ok", value: "ok" }, "OK"))));
+    // the Enter that opened the pop-up, still held down, must not press OK
+    dialog.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (dialog.returnValue !== "ok" || state.view !== view) return;
+      assignSelected(view, fileNo, new Map(rows.map((row) => [row.inStore, row.delivery])));
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    rows[0].days.focus();
+    rows[0].days.select();
+  }
+
+  /** One row of the pop-up. The days box decides (type, ▲ ▼, arrow keys or mouse wheel); a date chosen in the
+      calendar sets the days. */
+  function gapRow(inStore, start) {
+    const days = h("input", { type: "number", className: "input gap-days", min: "0", max: MAX_DAYS_GAP, step: "1",
+      required: true, value: start, "aria-label": `Days gap for in-store date ${inStore}` });
+    const date = h("button", { type: "button", className: "input gap-date", title: "Choose the date in a calendar" });
+    const calendar = h("input", { type: "date", className: "gap-calendar", tabindex: "-1", "aria-hidden": "true",
+      min: daysBefore(inStore, MAX_DAYS_GAP), max: inStore });
+    const row = { inStore, days, delivery: null, el: null };
+
+    const show = () => {
+      row.delivery = days.validity.valid ? daysBefore(inStore, days.valueAsNumber) : null;
+      date.textContent = row.delivery || "—";
+      date.setAttribute("aria-label", `Delivery date ${row.delivery || "not set"}, for in-store date ${inStore}: choose in a calendar`);
+      calendar.value = row.delivery || "";
+    };
+    const step = (by) => {
+      const now = Number.isFinite(days.valueAsNumber) ? Math.round(days.valueAsNumber) : start;
+      days.value = String(Math.max(0, Math.min(MAX_DAYS_GAP, now + by)));
+      show();
+    };
+    days.addEventListener("input", show);
+    let turned = 0;
+    days.addEventListener("wheel", (e) => {
+      if (document.activeElement !== days) return;
+      e.preventDefault();
+      turned += e.deltaMode ? e.deltaY * 40 : e.deltaY;      // a touchpad sends many small steps
+      if (Math.abs(turned) >= 40) { step(turned < 0 ? 1 : -1); turned = 0; }
+    }, { passive: false });
+    date.addEventListener("click", () => { try { calendar.showPicker(); } catch (e) { calendar.focus(); } });
+    calendar.addEventListener("input", () => {
+      if (calendar.value) days.value = String(daysBetween(calendar.value, inStore));
+      show();                                                // after "Clear" the date comes back
+    });
+
+    /** ▲ or ▼: one day per click; held down it goes on. */
+    const arrow = (sign, label, by) => {
+      const button = h("button", { type: "button", className: "gap-arrow", tabindex: "-1", "aria-label": label, title: label }, sign);
+      let timer = 0;
+      const stop = () => clearTimeout(timer);
+      const again = (wait) => { timer = setTimeout(() => { if (button.isConnected) { step(by); again(60); } }, wait); };
+      button.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        days.focus();
+        stop();
+        step(by);
+        again(400);
+      });
+      button.addEventListener("mouseup", stop);
+      button.addEventListener("mouseleave", stop);
+      button.addEventListener("click", (e) => { if (!e.detail) step(by); });   // pressed without a mouse
+      return button;
+    };
+    row.el = h("tr", { className: "gap-row", "data-in-store": inStore },
+      h("td", {}, h("span", { className: "input gap-in-store" }, inStore)),
+      h("td", {}, h("span", { className: "gap-step" },
+        h("span", { className: "gap-arrows" }, arrow("▲", "One day more", 1), arrow("▼", "One day less", -1)), days)),
+      h("td", {}, h("span", { className: "gap-pick" }, date, calendar)));
+    show();
+    return row;
+  }
+
   // ---------------------------------------------------------------- JSON view
 
   function jsonView(view) {
@@ -1313,7 +1477,35 @@
       JSON tab, Copy and Download give. The server's report is kept as it came. */
   function exportReport(view) {
     const orders = view.orders.map((o, i) => (isObject(o) ? { ...o, file_no: view.fileNo[i] } : o));
-    return { ...view.report, orders };
+    const report = { ...view.report, orders };
+    return view.daysGap ? withDeliveryDates(report) : report;
+  }
+
+  /** Walmart: wherever the report has a delivery date it is the one worked out on this page, with the in-store
+      date of the file below it: in the lines (already), in totals and in the units per source. */
+  function withDeliveryDates(report) {
+    const lines = report.orders.filter(isObject);
+    const out = { ...report };
+    if (isObject(report.totals)) {
+      out.totals = Object.fromEntries(Object.entries(report.totals).flatMap(([key, value]) => (key === "delivery_dates"
+        ? [[key, new Set(lines.map((o) => o.delivery_date).filter(Boolean)).size], ["in_store_dates", value]]
+        : [[key, value]])));
+    }
+    if (Array.isArray(report.sources)) {
+      out.sources = report.sources.map((source) => {
+        if (!isObject(source) || !Array.isArray(source.delivery_dates)) return source;
+        const dates = new Map();
+        for (const o of lines) {
+          if (o.source !== source.source) continue;
+          const key = `${o.in_store_date}|${o.delivery_date}`;
+          const entry = dates.get(key) || { delivery_date: o.delivery_date, in_store_date: o.in_store_date, quantity: 0 };
+          entry.quantity += quantityOf(o);
+          dates.set(key, entry);
+        }
+        return { ...source, delivery_dates: [...dates.values()] };
+      });
+    }
+    return out;
   }
 
   function jsonText(view) {
@@ -1333,9 +1525,10 @@
     const text = jsonText(view);
     view.size.textContent = fmtBytes(new Blob([text]).size);
     const missing = view.orders.length - view.assigned;
+    const what = view.daysGap ? 'no file number and no delivery date yet ("file_no" and "delivery_date": null)'
+      : 'no file number yet ("file_no": null)';
     view.jsonNote.textContent = missing
-      ? `${plural(missing, "line has", "lines have")} no file number yet ("file_no": null). Assign them in the Order lines tab.`
-      : "";
+      ? `${plural(missing, "line has", "lines have")} ${what}. Assign them in the Order lines tab.` : "";
     view.jsonNote.hidden = !missing;
     const colour = text.length < COLOUR_LIMIT;
     const lines = text.split("\n");
@@ -1456,8 +1649,9 @@
     window.addEventListener("dragover", (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = state.busy ? "none" : "copy";
-      document.body.classList.toggle("dragging", !state.busy);
+      const closed = state.busy || popupOpen();
+      e.dataTransfer.dropEffect = closed ? "none" : "copy";
+      document.body.classList.toggle("dragging", !closed);
       clearTimeout(dragTimer);
       dragTimer = setTimeout(() => document.body.classList.remove("dragging"), 700);
     });

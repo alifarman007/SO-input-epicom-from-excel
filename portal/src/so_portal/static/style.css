@@ -368,6 +368,41 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .used-no { color: var(--navy); font-family: var(--mono); font-weight: 500; }
 .used-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* Walmart's pop-up on Assign: in store (read only) | days gap | delivery date, one row per in-store date */
+.gap-dialog { width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; overflow: hidden;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-2xl); background: var(--surface); color: var(--ink);
+  box-shadow: var(--elev-float); }
+.gap-dialog[open] { display: flex; }
+.gap-dialog::backdrop { background: rgb(15 23 42 / 0.45); }
+.gap-dialog form { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: 22px 24px 20px; }
+.gap-dialog h2 { font-size: 17px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.gap-note { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.gap-note.is-warn { margin-top: 10px; color: var(--warn); font-weight: 500; }
+.gap-rows { min-height: 0; margin: 14px -24px 0; padding: 0 24px; overflow-y: auto; }
+.gap-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.gap-table th { padding: 0 0 2px; color: var(--muted); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
+.gap-table td { padding: 5px 0; vertical-align: middle; }
+.gap-table :is(th, td):nth-child(2) { width: 1%; padding-right: 22px; padding-left: 22px; text-align: center; }
+.gap-table .input { font: 14px var(--mono); font-variant-numeric: tabular-nums; }
+.gap-in-store { display: flex; align-items: center; background: var(--bg); color: var(--neutral); white-space: nowrap; cursor: default; }
+.gap-step { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.gap-arrows { display: flex; flex-direction: column; gap: 2px; }
+.gap-arrow { display: grid; place-items: center; width: 26px; height: 17px; padding: 0; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--surface); color: var(--navy); font: 9px/1 var(--sans); cursor: pointer; user-select: none; }
+.gap-arrow:hover { border-color: var(--blue); background: var(--blue-tint); }
+.gap-arrow:active { background: var(--blue); color: #fff; }
+.gap-table .gap-days { width: 64px; padding: 0 6px; font-weight: 500; text-align: center; appearance: textfield; -moz-appearance: textfield; }
+.gap-days::-webkit-inner-spin-button, .gap-days::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; appearance: none; }
+.gap-days:invalid { border-color: var(--red); }
+.gap-pick { position: relative; display: block; }
+.gap-date { width: 100%; padding-right: 36px; text-align: left; white-space: nowrap; cursor: pointer;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230056b3' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v4M16 2v4M3 10h18'/%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3C/svg%3E") no-repeat right 10px center / 18px; }
+.gap-date:hover { border-color: var(--blue); }
+/* the browser's own date field, unseen below the box: only its calendar is used */
+.gap-calendar { position: absolute; right: 0; bottom: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.gap-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.gap-actions .btn { min-width: 88px; }
+
 /* the lines tools: filter + All / Without / With file no, and the caption */
 .lines-find { display: flex; flex: 1 1 520px; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .seg-sm { background: var(--surface); }
@@ -434,6 +469,13 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
   .assign { padding: 14px 16px; }
   .buyer, .pick { flex: 1 1 100%; }
   .buyer-input { flex: 1 1 auto; width: auto; }
+  .gap-dialog form { padding: 18px 16px 16px; }
+  .gap-rows { margin: 12px -16px 0; padding: 0 16px; }
+  .gap-table :is(th, td):nth-child(2) { padding-right: 6px; padding-left: 6px; }
+  .gap-table .input { padding-left: 8px; font-size: 13px; }
+  .gap-table .gap-in-store { padding-right: 8px; }
+  .gap-table .gap-days { width: 48px; padding: 0 4px; }
+  .gap-table .gap-date { padding-right: 30px; background-position: right 7px center; }
   .drop { min-height: 112px; }
   .fact { padding: 12px 14px; }
   .fact-num dd { font-size: 22px; line-height: 28px; }

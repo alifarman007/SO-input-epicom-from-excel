@@ -29,6 +29,16 @@ help to find the lines still open; a bar shows how many lines have one. The JSON
 Assignments live only in the page: the page asks before a new file, another customer, Run again or
 closing the page would lose file numbers that were not copied or downloaded.
 
+**Walmart: days gap and delivery date.** The date in a Walmart AEX file is the **in-store date**, so the
+page shows it as "In-store date" and the delivery date is empty at first. **Assign** opens a pop-up with
+one row per in-store date of the selected lines: In store (read only), Days gap (80 to begin with; ▲ ▼,
+the arrow keys, the mouse wheel or typing; 0 to 365) and Delivery date (= in-store date minus the days;
+choosing it in the calendar sets the days). OK gives the lines the file number and the delivery date,
+Cancel changes nothing. Lines that already have a delivery date open with their own days. **Remove file
+no** takes the delivery date away too. In the page's JSON every Walmart line then has `"delivery_date"`
+(`null` until it is assigned) with `"in_store_date"` right below it, and so have `totals` and `sources`.
+The other customers have no pop-up. The 80 days are `DAYS_GAP` in `static/app.js`.
+
 ## Setup
 
 From this folder (`portal/`), with the shared virtual environment one level up:
@@ -114,7 +124,8 @@ missing or wrong: see `errors`, `validation.failures` and `warnings`. `delivery_
 describes its fields.
 
 `/api/extract` itself never has file numbers: they are assigned on the page, whose JSON adds
-`"file_no"` as the last key of every order line.
+`"file_no"` as the last key of every order line. **Walmart:** the `delivery_date` of `/api/extract` is the
+in-store date of the file; only the page's JSON has the calculated delivery date (and `in_store_date`).
 
 ### GET /api/file-numbers: the buyer's active file numbers
 
