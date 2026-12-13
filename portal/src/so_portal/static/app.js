@@ -1,6 +1,7 @@
 /* SO Portal page: upload a customer order Excel file, show the order lines, assign each line to one of
    the buyer's file numbers, and give the JSON (with file_no on every line). Walmart only: its file has
    in-store dates; a pop-up on Assign asks for the days gap that gives the delivery dates.
+   Every column of the order lines has a filter (Excel's way: type to search its values, tick the ones to show).
    Plain JavaScript, no build step, no external requests. Server and file data never go into
    innerHTML: the DOM is built with createElement / textContent only. */
 "use strict";
@@ -11,6 +12,7 @@
   const API = { health: "/api/health", customers: "/api/customers", extract: "/api/extract",
     fileNumbers: "/api/file-numbers" };
   const PAGE_ROWS = 1000;                  // table rows added per "Show more"
+  const PREVIEW_ROWS = 100;                // rows drawn while a column filter pop-up is open (each tick redraws them)
   const MAX_PROBLEMS = 200;                // items listed per problem group
   const COLOUR_LIMIT = 400 * 1024;         // colour the JSON only below this size
   const JSON_CHUNK_LINES = 400;            // JSON lines per block (matches .json-chunk in style.css)
@@ -18,6 +20,8 @@
   const FETCH_TIMEOUT_MS = 8000;
   const FILE_LIST_TIMEOUT_MS = 30000;      // the server waits up to 20 s for the CIMS file list service
   const MAX_PICK_OPTIONS = 500;            // file numbers listed at once in the picker (type to narrow)
+  const MAX_FILTER_VALUES = 500;           // values listed at once in a column filter (type to narrow)
+  const BLANK = "\u0000";                  // a column filter's key for an empty cell, listed as "(Blanks)"
   const MB = 1024 * 1024;
   const DAY_MS = 24 * 60 * 60 * 1000;
   // Customers whose file gives the in-store date, not the delivery date: delivery date = in-store date minus the
@@ -44,8 +48,11 @@
   };
   const FILE_LABELS = { __proto__: null, raw_material: "Raw material file", finished_goods: "Finished goods file" };
   const SOURCE_LABELS = { __proto__: null, STORE_IS: "Store IS", STORE_REPL: "Store REPL", ONLINE_REPL: "Online REPL" };
+  // the File no column: its values are the page's file numbers (view.fileNo), not a field of the order line
+  const FILE_COL = { key: "file_no", label: "File no", file: true };
   const ICONS = { pass: "✓", warn: "!", error: "×", neutral: "–" };
   const nf = new Intl.NumberFormat("en-US");
+  const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" }); // "9" before "10"
 
   // ---------------------------------------------------------------- small helpers
 
@@ -127,6 +134,7 @@
     customer: "",        // the customer of the last run: a cancelled customer change goes back to it
     fileLists: new Map(), // file numbers loaded in this visit, per "customer|buyer" (Reload asks again)
     buyers: new Map(),   // per customer: the buyer name the user asked for (when not the default one)
+    colf: null,          // the column filter pop-up that is open (one at a time)
   };
 
   // ---------------------------------------------------------------- customers
@@ -493,6 +501,7 @@
 
   function clearResult() {
     state.view = null;
+    closeColumnFilter(true, false);
     els.banner.className = "banner";
     els.banner.replaceChildren();
     els.result.replaceChildren();
@@ -534,8 +543,11 @@
     else setBanner("warn", `${status || "CHECK FAILED"} — check the problems below before using these lines`, report.message);
     const daysGap = DAYS_GAP[report.customer] || 0;  // 0: the file gives the delivery date itself
     const orders = daysGap ? report.orders.map(inStoreLine) : report.orders;
+    const cols = columnsFor(orders);
     const view = {
-      report, orders, daysGap, cols: columnsFor(orders),
+      report, orders, daysGap, cols,
+      fcols: [...cols, FILE_COL],  // the columns with a filter
+      colFilters: new Map(),       // column key -> Set of the values shown (BLANK: empty cells); no entry: not filtered
       allUnits: orders.reduce((sum, o) => sum + quantityOf(o), 0),
       matches: null, matchUnits: 0, query: "", shown: 0, search: null,
       // file numbers: fileNo[i] is the file number of orders[i] (null = not assigned yet)
@@ -553,6 +565,7 @@
     state.view = view;
     els.result.replaceChildren(...[factsEl(view), undatedNote(view), problemsEl(report), tabsEl(view)].filter(Boolean));
     renderRows(view, true);
+    updateFilterUi(view);
     if (orders.length) {
       updateProgress(view);
       loadFileNumbers(view, state.buyers.get(String(report.customer || "")) || "", false);
@@ -770,26 +783,42 @@
     view.more = h("button", { type: "button", className: "btn more", hidden: true, onclick: () => renderRows(view, false) });
     ui.headBox = h("input", { type: "checkbox", "aria-label": "Select all lines shown" });
     ui.headBox.addEventListener("click", () => toggleAllShown(view));
+    ui.colfButtons = new Map();    // column key -> its filter button in the header
+    ui.chips = h("div", { className: "colf-chips", hidden: true });   // the column filters in use
     const head = h("tr", {}, h("th", { scope: "col", className: "sel" }, ui.headBox),
-      view.cols.map((c) => h("th", { scope: "col", className: c.num ? "num" : null }, c.label)),
-      h("th", { scope: "col", className: "file-cell" }, "File no"));
+      view.cols.map((c) => headCell(view, c, c.num ? "num" : null)),
+      headCell(view, FILE_COL, "file-cell"));
     view.wrap = h("div", { className: "table-wrap", tabindex: "0", role: "region", "aria-label": "Order lines" },
       h("table", { className: "grid grid-select" }, h("thead", {}, head), view.tbody), view.empty);
     return [view.orders.length ? assignPanel(view) : null,
       h("div", { className: "lines-tools" }, h("div", { className: "lines-find" }, filter, ui.showSeg), view.caption),
-      view.wrap, view.more];
+      ui.chips, view.wrap, view.more];
+  }
+
+  /** A column heading with its filter button (none when the file has no lines). The heading is named by its
+      label only, so a screen reader does not read the button's name with every cell of the column. */
+  function headCell(view, col, className) {
+    if (!view.orders.length) return h("th", { scope: "col", className }, col.label);
+    const id = `colh-${col.key}`;
+    return h("th", { scope: "col", className, "aria-labelledby": id },
+      h("span", { className: "th-in" }, h("span", { id }, col.label), filterButton(view, col)));
   }
 
   /** Add the next page of matching rows (or start again when reset). */
   function renderRows(view, reset) {
     if (reset) {
+      // scrollTop first: setting it lays the page out, and with the rows already gone that layout would see a
+      // much shorter page and pull the window up (a jump of hundreds of pixels when scrolled to the bottom)
+      view.wrap.scrollTop = 0;
       view.shown = 0;
       view.tbody.replaceChildren();
       view.rowEls.clear();
-      view.wrap.scrollTop = 0;
     }
     const total = view.matches ? view.matches.length : view.orders.length;
-    const end = Math.min(total, view.shown + PAGE_ROWS);
+    // while a column filter pop-up is open every tick redraws the table: a short first page keeps that quick
+    // on a big file; closing the pop-up draws the full page (closeColumnFilter)
+    const page = reset && state.colf && state.colf.view === view ? PREVIEW_ROWS : PAGE_ROWS;
+    const end = Math.min(total, view.shown + page);
     const rows = document.createDocumentFragment();
     for (let i = view.shown; i < end; i += 1) {
       rows.append(rowEl(view, view.matches ? view.matches[i] : i));
@@ -806,45 +835,65 @@
     const units = view.matches ? view.matchUnits : view.allUnits;
     view.caption.textContent = `Showing ${nf.format(end)} of ${plural(total, "line", "lines")} · ${plural(units, "unit", "units")}`
       + (view.matches ? ` · filtered from ${nf.format(view.orders.length)}` : "");
+    view.caption.title = view.caption.textContent;            // (cut short while a filter pop-up is open)
     updateAssignUi(view);
   }
 
   function emptyText(view) {
     if (!view.orders.length) return "No order lines in this file.";
-    if (!view.query) {
+    const columns = view.colFilters.size;
+    if (!view.query && !columns) {
       if (view.show === "todo") return "Every line has a file number.";
       if (view.show === "done") return "No line has a file number yet.";
     }
     const among = { todo: " among the lines without a file number", done: " among the lines with a file number" }[view.show] || "";
-    return `No lines match “${view.query}”${among}.`;
+    const what = [view.query ? `“${view.query}”` : "", columns ? (columns === 1 ? "the column filter" : "the column filters") : ""]
+      .filter(Boolean).join(" and ");
+    return `No lines match ${what}${among}.`;
   }
 
-  /** The filter (every word must appear in one of the line's cells, its file number included; case is
-      ignored) and the All / Without file no / With file no switch. */
+  /** The filter box, the All / Without file no / With file no switch and the column filters. */
   function applyFilter(view) {
     if (state.view !== view) return;
-    const words = view.query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length && view.show === "all") {
+    if (!view.query && view.show === "all" && !view.colFilters.size) {
       view.matches = null;
     } else {
-      if (words.length && !view.search) view.search = view.orders.map((o) => searchText(o, view.cols));
+      const pass = linePredicate(view, null);
       const matches = [];
       let units = 0;
       for (let i = 0; i < view.orders.length; i += 1) {
-        const fileNo = view.fileNo[i];
-        if ((view.show === "todo" && fileNo) || (view.show === "done" && !fileNo)) continue;
-        if (words.length) {
-          const text = fileNo ? `${view.search[i]}\u0001${fileNo.toLowerCase()}` : view.search[i];
-          if (!words.every((w) => text.includes(w))) continue;
-        }
+        if (!pass(i)) continue;
         matches.push(i);
         units += quantityOf(view.orders[i]);
       }
       view.matches = matches;
       view.matchUnits = units;
     }
-    if (view.anchor >= 0 && view.matches && !view.matches.includes(view.anchor)) view.anchor = -1;
+    // (the Shift+click anchor is kept even when its line is hidden: rangeOfRows then takes the clicked line
+    // alone, and when a filter shows the line again a Shift+click gives the range as expected)
     renderRows(view, true);
+    updateFilterUi(view);
+  }
+
+  /** A test of line i: the filter box (every word must appear in one of the line's cells, its file number
+      included; case is ignored), the All / Without / With file no switch, and every column filter except
+      ``skipKey``'s (a column's own filter lists the values that the other filters leave). */
+  function linePredicate(view, skipKey) {
+    const words = view.query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length && !view.search) view.search = view.orders.map((o) => searchText(o, view.cols));
+    const filters = view.fcols.filter((c) => c.key !== skipKey && view.colFilters.has(c.key))
+      .map((c) => [c, view.colFilters.get(c.key)]);
+    const { show, fileNo, search } = view;
+    return (i) => {
+      const no = fileNo[i];
+      if ((show === "todo" && no) || (show === "done" && !no)) return false;
+      if (words.length) {
+        const text = no ? `${search[i]}\u0001${no.toLowerCase()}` : search[i];
+        if (!words.every((w) => text.includes(w))) return false;
+      }
+      for (const [col, keys] of filters) if (!keys.has(filterKey(view, col, i))) return false;
+      return true;
+    };
   }
 
   function searchText(order, cols) {
@@ -857,6 +906,451 @@
       if (col.num || col.display) parts.push(cellText(col, order));
     }
     return parts.join("\u0001").toLowerCase(); // the separator keeps a word inside one cell
+  }
+
+  // ---------------------------------------------------------------- column filters (Excel's way)
+  // Every column heading has a filter button. Its pop-up lists the column's values among the lines the other
+  // filters leave, with their line counts: type to search them, tick the ones to show. The table follows at once;
+  // OK (Enter, or a click outside) keeps the filter, Cancel (Escape) puts back the one there was before.
+
+  /** The value of line i in a column, as the column filter keeps it (an empty cell is BLANK). */
+  function filterKey(view, col, i) {
+    const order = view.orders[i];
+    const v = col.file ? view.fileNo[i] : isObject(order) ? order[col.key] : null;
+    return v == null || v === "" ? BLANK : String(v);
+  }
+
+  /** A value as the table writes it: "1,200", "Store IS", "(Blanks)". */
+  function keyLabel(col, key) {
+    if (key === BLANK) return "(Blanks)";
+    if (col.num) { const n = Number(key); return Number.isFinite(n) ? nf.format(n) : key; }
+    return col.display ? String(col.display(key)) : key;
+  }
+
+  /** Letter sizes in wearing order (XXS, XS, S, M, L, XL, XXL, 3XL; also "X-Small", "Medium", "3x-Large";
+      "XS(4/5)" counts as XS), before every other size; the other sizes ("31", "44W x 28L") keep their natural order. */
+  function sizeRank(label) {
+    const m = /^(?:(\d)\s*X|(X*))[\s.-]*(SMALL|MEDIUM|LARGE|S|M|L)(?![A-Z])/i.exec(String(label).trim());
+    if (!m) return 1000;
+    const x = m[1] ? Number(m[1]) : m[2].length;
+    const letter = m[3][0].toUpperCase();
+    if (letter === "M") return x ? 1000 : 100;
+    return letter === "S" ? 99 - x : 101 + x;
+  }
+
+  /** The values of a column among the lines that every other filter leaves, with their line counts: numbers
+      as numbers, dates in date order, sizes in size order, other text A to Z with 9 before 10, "(Blanks)" last. */
+  function columnValues(view, col) {
+    const pass = linePredicate(view, col.key);
+    const byKey = new Map();
+    for (let i = 0; i < view.orders.length; i += 1) {
+      if (!pass(i)) continue;
+      const key = filterKey(view, col, i);
+      const entry = byKey.get(key);
+      if (entry) entry.count += 1;
+      else byKey.set(key, { key, label: keyLabel(col, key), count: 1 });
+    }
+    const values = [...byKey.values()].sort((a, b) => {
+      if (a.key === BLANK || b.key === BLANK) return (a.key === BLANK) - (b.key === BLANK);
+      if (col.num) { const d = Number(a.key) - Number(b.key); if (d) return d; }
+      if (col.key === "size") { const d = sizeRank(a.label) - sizeRank(b.label); if (d) return d; }
+      return collator.compare(a.label, b.label);
+    });
+    values.forEach((v, n) => {
+      v.n = n;
+      v.text = `${v.label}\u0001${v.key === BLANK ? "" : v.key}`.toLowerCase(); // found by what the table shows or the file has
+    });
+    return values;
+  }
+
+  const sameSet = (a, b) => a.size === b.size && [...a].every((k) => b.has(k));
+
+  /** Set (Set of keys) or remove (null) a column's filter and show the lines again. */
+  function setFilter(view, key, keys) {
+    if (keys) view.colFilters.set(key, keys);
+    else view.colFilters.delete(key);
+    applyFilter(view);
+  }
+
+  /** "Black, Navy, Olive +2 more" (at most ``max`` values written out). */
+  function filterSummary(col, keys, max) {
+    const labels = [...keys].map((k) => keyLabel(col, k));
+    if (!labels.length) return "nothing ticked";
+    return labels.length > max ? `${labels.slice(0, max).join(", ")} +${nf.format(labels.length - max)} more` : labels.join(", ");
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  /** The funnel icon (lucide "funnel"); filled when the column is filtered (style.css). */
+  function funnelIcon() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    for (const [k, v] of [["class", "colf-icon"], ["viewBox", "0 0 24 24"], ["aria-hidden", "true"], ["focusable", "false"]]) {
+      svg.setAttribute(k, v);
+    }
+    svg.appendChild(document.createElementNS(SVG_NS, "path")).setAttribute("d", "M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 "
+      + "14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z");
+    return svg;
+  }
+
+  /** A held Enter must not press the button again and again (open, close, open…). */
+  const noRepeat = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
+
+  function filterButton(view, col) {
+    const button = h("button", { type: "button", className: "colf-btn", "aria-haspopup": "dialog", "aria-expanded": "false",
+      onkeydown: noRepeat }, funnelIcon());
+    button.addEventListener("click", (e) => {
+      if (e.detail > 1) return;                // the 2nd click of a double-click: the pop-up stays as the 1st left it
+      if (state.colf && state.colf.button === button) closeColumnFilter(true, true);
+      else openColumnFilter(view, col, null);
+    });
+    view.ui.colfButtons.set(col.key, button);
+    return button;
+  }
+
+  /** The filter buttons (a filtered column's is blue, its heading too) and the row of filters in use above
+      the table, each with × to remove it, and Clear all. */
+  function updateFilterUi(view) {
+    const ui = view.ui;
+    if (!ui.chips) return;
+    const chips = [];
+    for (const col of view.fcols) {
+      const keys = view.colFilters.get(col.key);
+      const button = ui.colfButtons.get(col.key);
+      if (button) {
+        button.classList.toggle("is-on", Boolean(keys));
+        button.closest("th").classList.toggle("is-filtered", Boolean(keys));
+        button.title = keys ? `${col.label} filter: ${filterSummary(col, keys, 10)}` : `Filter ${col.label}`;
+        button.setAttribute("aria-label", keys ? `Filter ${col.label} (filtered)` : `Filter ${col.label}`);
+      }
+      if (!keys) continue;
+      chips.push(h("span", { className: "colf-chip" },
+        h("button", { type: "button", className: "colf-chip-text", "data-key": col.key, "aria-haspopup": "dialog",
+          "aria-expanded": "false", title: `${col.label}: ${filterSummary(col, keys, 20)}. Click to change.`,
+          onkeydown: noRepeat, onclick: (e) => openColumnFilter(view, col, e.currentTarget) },
+        h("span", { className: "colf-chip-col" }, `${col.label}:`), ` ${filterSummary(col, keys, 3)}`),
+        h("button", { type: "button", className: "colf-chip-x", title: `Remove the ${col.label} filter`,
+          "aria-label": `Remove the ${col.label} filter`, onclick: (e) => removeColumnFilters(view, [col.key], e) }, "×")));
+    }
+    // While a pop-up is open the chips row stays as it is (it is redrawn when the pop-up closes): a row that came,
+    // went or wrapped at each tick would move the table, its funnel and the pop-up under the pointer.
+    if (state.colf && state.colf.view === view) return;
+    ui.chips.hidden = !chips.length;
+    ui.chips.replaceChildren(...(chips.length ? [h("span", { className: "colf-chips-label" }, "Filtered by"), ...chips,
+      h("button", { type: "button", className: "link-btn colf-clear-all", "aria-label": "Clear all column filters",
+        onclick: (e) => removeColumnFilters(view, [...view.colFilters.keys()], e) }, "Clear all")] : []));
+  }
+
+  /** × on a filter (keys: its column), or Clear all (keys: every filtered column). With the keyboard, the focus
+      goes to the filter that takes the removed one's place, else to the funnel of the (first) removed column;
+      with the mouse it stays put, so the page does not scroll. */
+  function removeColumnFilters(view, keys, e) {
+    const chip = e && e.currentTarget ? e.currentTarget.closest(".colf-chip") : null;
+    const index = chip ? [...view.ui.chips.querySelectorAll(".colf-chip")].indexOf(chip) : -1;
+    const first = view.fcols.find((c) => keys.includes(c.key));
+    closeColumnFilter(true, false);
+    for (const key of keys) view.colFilters.delete(key);
+    applyFilter(view);
+    if (!e || e.detail !== 0) return;                 // a mouse click (detail = click count); 0: Enter or Space
+    const left = [...view.ui.chips.querySelectorAll(".colf-chip-text")];
+    const next = left.length ? left[Math.min(Math.max(index, 0), left.length - 1)] : first && view.ui.colfButtons.get(first.key);
+    if (next) next.focus();
+  }
+
+  // ---- the pop-up (one at a time: state.colf)
+
+  /** Open the pop-up of a column: from its funnel (opener null) or from its chip above the table (opener: that
+      chip, which gets the focus back). It always sits at the column's funnel, scrolled into view first. */
+  function openColumnFilter(view, col, opener) {
+    closeColumnFilter(true, false);
+    const button = view.ui.colfButtons.get(col.key);
+    if (state.view !== view || !button) return;
+    const b = button.getBoundingClientRect();                // (opened from its chip, the funnel may be out of sight)
+    const box = view.wrap.getBoundingClientRect();
+    if (b.left < box.left || b.right > box.right || b.top < 0 || b.bottom > window.innerHeight) {
+      button.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    const values = columnValues(view, col);
+    const before = view.colFilters.get(col.key) || null;
+    const start = new Set(values.filter((v) => !before || before.has(v.key)).map((v) => v.key));
+    const pop = { view, col, button, values, before, start, checked: new Set(start), search: "", matching: values,
+      timer: 0, frame: 0, fromChip: Boolean(opener) };
+    pop.searchEl = h("input", { type: "search", className: "input colf-search", placeholder: `Search ${col.label.toLowerCase()}…`,
+      "aria-label": `Search the ${col.label} values`, autocomplete: "off", spellcheck: "false" });
+    pop.all = h("input", { type: "checkbox" });
+    pop.allText = h("span", { className: "colf-val" });
+    // tabindex -1: a list that scrolls is not a Tab stop of its own (the browser makes scrollers focusable)
+    pop.list = h("ul", { className: "colf-list", tabindex: "-1", "aria-label": `${col.label} values` });
+    pop.note = h("p", { className: "colf-note", hidden: true });
+    pop.clear = h("button", { type: "button", className: "btn btn-quiet colf-clear", disabled: !before,
+      title: `Show every ${col.label.toLowerCase()} again`, onclick: () => {
+        clearTimeout(pop.timer);                       // a search typed just before does not count any more
+        pop.timer = 0;
+        setFilter(view, col.key, null);
+        closeColumnFilter(true, true);
+      } }, "Clear filter");
+    pop.cancel = h("button", { type: "button", className: "btn", onclick: () => closeColumnFilter(false, true) }, "Cancel");
+    pop.ok = h("button", { type: "button", className: "btn btn-primary", onclick: () => okColumnFilter(pop) }, "OK");
+    // tabindex -1: a press on the pop-up's text or padding (or a disabled button) keeps the focus inside it, so
+    // Escape, Enter and Tab go on working
+    pop.el = h("div", { className: "colf", role: "dialog", tabindex: "-1", "aria-label": `Filter ${col.label}` },
+      h("p", { className: "colf-title" }, `Filter ${col.label}`,
+        h("span", { className: "colf-sub" }, plural(values.length, "value", "values"))),
+      pop.searchEl,
+      h("label", { className: "colf-all" }, pop.all, pop.allText),
+      pop.list, pop.note,
+      h("div", { className: "colf-foot" }, pop.clear, pop.cancel, pop.ok));
+
+    pop.searchEl.addEventListener("input", () => {
+      clearTimeout(pop.timer);
+      pop.timer = setTimeout(() => applySearch(pop), 150);
+    });
+    pop.all.addEventListener("change", () => {
+      for (const v of pop.matching) {
+        if (pop.all.checked) pop.checked.add(v.key);
+        else pop.checked.delete(v.key);
+      }
+      for (const box of pop.list.querySelectorAll("input")) box.checked = pop.all.checked;
+      updateAllBox(pop);
+      previewFilter(pop);
+    });
+    pop.list.addEventListener("change", (e) => {
+      const v = pop.values[Number(e.target.dataset.n)];
+      if (!v) return;
+      if (e.target.checked) pop.checked.add(v.key);
+      else pop.checked.delete(v.key);
+      updateAllBox(pop);
+      previewFilter(pop);
+    });
+    pop.el.addEventListener("keydown", (e) => onFilterKey(pop, e));
+    pop.el.addEventListener("focusout", (e) => {
+      // the column's own button: its click closes the pop-up; a mouse press outside: its click does (init)
+      const to = e.relatedTarget;
+      if (!to || pop.el.contains(to) || button.contains(to) || pop.pressed || state.colf !== pop) return;
+      closeColumnFilter(true, false);
+    });
+    pop.onScroll = (e) => { if (!pop.el.contains(e.target)) schedulePlace(pop); };   // (not the list's own scrolling)
+    pop.onResize = () => schedulePlace(pop);
+    // the page above the table can change height while the pop-up is open (chips row, file numbers card)
+    pop.observer = typeof ResizeObserver === "function" ? new ResizeObserver(pop.onResize) : null;
+
+    // The columns keep their widths while the pop-up is open: the table sizes its columns to the rows it shows,
+    // so without this the funnels (and the pop-up at one of them) would move at every tick.
+    pop.heads = [...view.wrap.querySelectorAll("thead th")];
+    const widths = pop.heads.map((th) => th.getBoundingClientRect().width);
+    pop.heads.forEach((th, k) => { th.style.width = `${widths[k]}px`; });
+    // …and the table and its tab keep their height: a tick that leaves few lines (or takes "Show more" away)
+    // would otherwise make the page shorter, the window would be pulled up and the funnel would jump away
+    pop.panel = view.wrap.closest(".panel") || view.wrap;
+    for (const el of new Set([view.wrap, pop.panel])) el.style.minHeight = `${el.getBoundingClientRect().height}px`;
+    // …and the caption keeps its box: a longer text ("… · filtered from 10,234") could wrap the row above the
+    // table and push the table down (the whole text is in its tooltip)
+    const cap = view.caption.getBoundingClientRect();
+    Object.assign(view.caption.style, { width: `${cap.width}px`, height: `${cap.height}px` });
+    view.caption.classList.add("is-frozen");
+
+    state.colf = pop;
+    renderFilterValues(pop);
+    document.body.append(pop.el);
+    placeColumnFilter(pop);
+    if (state.colf !== pop) return;                           // its funnel could not be shown: closed again
+    window.addEventListener("scroll", pop.onScroll, true);
+    window.addEventListener("resize", pop.onResize);
+    if (pop.observer) {
+      pop.observer.observe(els.result);
+      pop.observer.observe(view.wrap.firstChild);             // the table: its width changes with a scroll bar
+    }
+    button.setAttribute("aria-expanded", "true");
+    button.classList.add("is-open");
+    // (closing the pop-up before may have redrawn the chips: the chip of this column as it is now)
+    const chip = opener ? chipOf(view, col.key) : null;
+    if (chip) chip.setAttribute("aria-expanded", "true");
+    pop.searchEl.focus();
+  }
+
+  /** The chip of a filtered column in the row above the table, or null. */
+  const chipOf = (view, key) => (view.ui.chips ? view.ui.chips.querySelector(`.colf-chip-text[data-key="${CSS.escape(key)}"]`) : null);
+
+  /** OK (the button, or Enter): a search typed just before counts; with nothing ticked the pop-up stays open. */
+  function okColumnFilter(pop) {
+    if (pop.timer) applySearch(pop);
+    if (!pop.ok.disabled) closeColumnFilter(true, true);
+  }
+
+  /** Close the pop-up. keep: the filter stays as ticked (with nothing ticked: as before); else as before.
+      refocus: give the focus back to what opened it (the column's chip, else its funnel). */
+  function closeColumnFilter(keep, refocus) {
+    const pop = state.colf;
+    if (!pop) return;
+    if (keep && pop.timer) applySearch(pop);                // typed, not searched yet: what was typed counts
+    state.colf = null;
+    clearTimeout(pop.timer);
+    cancelAnimationFrame(pop.frame);
+    window.removeEventListener("scroll", pop.onScroll, true);
+    window.removeEventListener("resize", pop.onResize);
+    if (pop.observer) pop.observer.disconnect();
+    for (const th of pop.heads) th.style.width = "";        // the columns size to their rows again
+    pop.view.wrap.style.minHeight = "";
+    pop.panel.style.minHeight = "";
+    Object.assign(pop.view.caption.style, { width: "", height: "" });
+    pop.view.caption.classList.remove("is-frozen");
+    const hadFocus = pop.el.contains(document.activeElement);
+    pop.el.remove();
+    pop.button.setAttribute("aria-expanded", "false");
+    pop.button.classList.remove("is-open");
+    const { view, col } = pop;
+    if (state.view === view) {
+      const now = view.colFilters.get(col.key) || null;
+      if ((!keep || (now && !now.size)) && now !== pop.before) setFilter(view, col.key, pop.before);
+      // the ticks drew a short page (PREVIEW_ROWS): draw the full one now
+      const total = view.matches ? view.matches.length : view.orders.length;
+      if (view.shown < Math.min(total, PAGE_ROWS)) renderRows(view, true);
+      updateFilterUi(view);                                 // the chips row, left as it was while the pop-up was open
+    }
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!refocus || !(hadFocus || lost)) return;
+    const back = (pop.fromChip && chipOf(view, col.key)) || pop.button;
+    if (back.isConnected) back.focus();
+  }
+
+  /** Put the pop-up back at its funnel in the next frame (after a scroll, a resize, or a change above the table). */
+  function schedulePlace(pop) {
+    if (pop.frame) return;
+    pop.frame = requestAnimationFrame(() => { pop.frame = 0; if (state.colf === pop) placeColumnFilter(pop); });
+  }
+
+  /** The search box was changed. Excel's way: the values found are ticked, the others not; an empty box
+      gives back the ticks there were when the pop-up opened. */
+  function applySearch(pop) {
+    clearTimeout(pop.timer);
+    pop.timer = 0;
+    const search = pop.searchEl.value.trim();
+    if (search === pop.search) return;
+    pop.search = search;
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    pop.matching = words.length ? pop.values.filter((v) => words.every((w) => v.text.includes(w))) : pop.values;
+    pop.checked = words.length ? new Set(pop.matching.map((v) => v.key)) : new Set(pop.start);
+    renderFilterValues(pop);
+    previewFilter(pop);
+  }
+
+  /** The table shows what is ticked now (live). */
+  function previewFilter(pop) {
+    const { view, col } = pop;
+    let next;
+    if (!pop.values.length) next = pop.before;    // the other filters leave no lines: nothing to choose, keep it
+    else if (!pop.search && sameSet(pop.checked, pop.start)) next = pop.before;     // as it was
+    else if (pop.values.every((v) => pop.checked.has(v.key))) next = null;           // all ticked: no filter
+    else next = new Set(pop.values.filter((v) => pop.checked.has(v.key)).map((v) => v.key));
+    if ((view.colFilters.get(col.key) || null) !== next) setFilter(view, col.key, next);
+    pop.clear.disabled = !(pop.before || view.colFilters.has(col.key));   // a filter to clear (also a live one)
+  }
+
+  /** The values found by the search (at most MAX_FILTER_VALUES of them), each with its box and line count. */
+  function renderFilterValues(pop) {
+    const shown = pop.matching.slice(0, MAX_FILTER_VALUES);
+    const hadFocus = pop.list.contains(document.activeElement);  // a value box that is about to be redrawn
+    pop.list.replaceChildren(...shown.map((v) => h("li", {}, h("label", { className: "colf-opt", title: v.label },
+      // the boxes are one stop for Tab: ↑ ↓ move between them (onFilterKey); the name says what the count is
+      h("input", { type: "checkbox", tabindex: "-1", "data-n": v.n, checked: pop.checked.has(v.key),
+        "aria-label": `${v.label}, ${plural(v.count, "line", "lines")}` }),
+      h("span", { className: v.key === BLANK ? "colf-val none" : "colf-val" }, v.label),
+      h("span", { className: "colf-n", title: plural(v.count, "line", "lines"), "aria-hidden": "true" }, nf.format(v.count))))));
+    const more = pop.matching.length - shown.length;
+    const label = pop.col.label.toLowerCase();
+    pop.note.textContent = !pop.values.length ? "No lines: the other filters leave none."
+      : !pop.matching.length ? `No ${label} contains “${pop.search}”.`
+        : more > 0 ? `${nf.format(more)} more: type to narrow the list.` : "";
+    pop.note.hidden = !pop.note.textContent;
+    updateAllBox(pop);
+    if (hadFocus) pop.el.focus({ preventScroll: true });       // the focus stays in the pop-up (Escape, Enter, ↓)
+  }
+
+  /** "Select all" (ticked, half or not), and OK only when something is ticked. */
+  function updateAllBox(pop) {
+    let on = 0;
+    for (const v of pop.matching) if (pop.checked.has(v.key)) on += 1;
+    const total = pop.matching.length;
+    pop.all.checked = total > 0 && on === total;
+    pop.all.indeterminate = on > 0 && on < total;
+    pop.all.disabled = !total;
+    pop.allText.textContent = `${pop.search ? "Select all found" : "Select all"} (${nf.format(total)})`;
+    pop.ok.disabled = !pop.checked.size;
+    pop.ok.title = pop.checked.size ? "" : "Tick at least one value";
+  }
+
+  /** Enter: OK. Escape: Cancel. ↑ ↓ (Home End, Page Up Page Down): from the search box through Select all and the
+      values. Tab stays inside. */
+  function onFilterKey(pop, e) {
+    // the pop-up itself or its list has the focus after a press on their text, padding or scroll bar
+    const outer = e.target === pop.el || e.target === pop.list;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeColumnFilter(false, true);
+    } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+      e.preventDefault();
+      if (!e.repeat) okColumnFilter(pop);             // a held Enter: once
+    } else if (["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"].includes(e.key)) {
+      const boxes = [pop.all, ...pop.list.querySelectorAll("input")].filter((b) => !b.disabled);
+      const inSearch = e.target === pop.searchEl;
+      const at = inSearch || outer ? -1 : boxes.indexOf(e.target);
+      if (at < 0 && !inSearch && !outer) return;
+      if (inSearch && e.key !== "ArrowDown") return;  // Home, End… move the caret in the search box
+      e.preventDefault();
+      if (pop.timer) applySearch(pop);
+      const page = 8;
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: boxes.length - 1,
+        PageDown: Math.min(at + page, boxes.length - 1), PageUp: Math.max(at - page, 0) }[e.key];
+      if (next < 0) pop.searchEl.focus();
+      else if (next < boxes.length) boxes[next].focus();
+    } else if (e.key === "Tab") {
+      // the value boxes are skipped by Tab (tabindex -1), so these are the stops; the first and last wrap round
+      const stops = [pop.searchEl, pop.all, pop.clear, pop.cancel, pop.ok].filter((el) => !el.disabled);
+      if (outer || e.target === (e.shiftKey ? stops[0] : stops[stops.length - 1])) {
+        e.preventDefault();
+        (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+      }
+    }
+  }
+
+  /** Under the button (or above it when there is more room there), inside the window. In a window too low for
+      either, over the heading, as tall as the window. When the button has gone out of sight (the table scrolled
+      sideways, the page scrolled, a smaller window) the pop-up closes, keeping the filter. */
+  function placeColumnFilter(pop) {
+    const el = pop.el;
+    const r = pop.button.getBoundingClientRect();
+    const box = pop.view.wrap.getBoundingClientRect();
+    if (r.right <= box.left || r.left >= box.right || r.bottom <= 0 || r.top >= window.innerHeight) {
+      closeColumnFilter(true, false);
+      return;
+    }
+    const gap = 6;
+    const edge = 8;
+    const width = el.offsetWidth;
+    let left = r.left;
+    if (left + width > window.innerWidth - edge) left = r.right - width;      // a column on the right: right-aligned
+    left = Math.max(edge, Math.min(left, window.innerWidth - width - edge));
+    el.style.maxHeight = "";
+    const natural = el.offsetHeight;
+    const listNatural = pop.list.offsetHeight;
+    const need = natural - listNatural + Math.min(listNatural, 96);           // the fixed parts and about 3 values
+    const below = window.innerHeight - r.bottom - gap - edge;
+    const above = r.top - gap - edge;
+    let room;
+    let top;
+    if (natural <= below || (below >= above && below >= need)) {
+      room = below;
+      top = r.bottom + gap;
+    } else if (above >= need) {
+      room = above;
+      top = r.top - gap - Math.min(natural, above);
+    } else {
+      room = window.innerHeight - 2 * edge;
+      top = window.innerHeight - edge - Math.min(natural, room);
+    }
+    el.style.maxHeight = `${room}px`;
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
   }
 
   // ---------------------------------------------------------------- file numbers: assign each order line to a file
@@ -1278,8 +1772,11 @@
     view.version += 1;
     if (view.daysGap) view.search = null;       // the filter also finds the delivery dates, which just changed
     updateProgress(view);
-    if (view.show !== "all" || view.query) {
-      applyFilter(view);                        // lines may leave or join what is shown
+    // lines may leave or join what is shown: the switch, the filter box (it finds file numbers and Walmart's
+    // delivery dates) and the File no (or Walmart's Delivery date) column filter look at what just changed
+    if (view.show !== "all" || view.query || view.colFilters.has(FILE_COL.key)
+        || (view.daysGap && view.colFilters.has("delivery_date"))) {
+      applyFilter(view);
     } else {
       const dateCell = 1 + view.cols.findIndex((c) => c.key === "delivery_date");
       for (const [i, tr] of view.rowEls) {
@@ -1330,12 +1827,15 @@
     ui.used.open = open;
   }
 
-  /** Filter the table to the lines of one file number. */
+  /** Filter the table to the lines of one file number: the File no column filter; the other filters are cleared. */
   function showFileLines(view, fileNo) {
-    view.query = fileNo;
-    view.ui.filter.value = fileNo;
-    view.show = "done";
-    for (const input of view.ui.showSeg.querySelectorAll("input")) input.checked = input.value === "done";
+    closeColumnFilter(true, false);
+    view.query = "";
+    view.ui.filter.value = "";
+    view.colFilters.clear();
+    view.colFilters.set(FILE_COL.key, new Set([fileNo]));
+    view.show = "all";
+    for (const input of view.ui.showSeg.querySelectorAll("input")) input.checked = input.value === "all";
     applyFilter(view);
     view.wrap.focus();
   }
@@ -1671,6 +2171,30 @@
       if (e.key === "Escape" && els.api.open) { els.api.open = false; els.api.querySelector("summary").focus(); }
     });
     document.addEventListener("click", (e) => { if (els.api.open && !els.api.contains(e.target)) els.api.open = false; });
+
+    // A column filter pop-up closes, keeping the filter, on a click outside it, and that click then does what it
+    // does (a funnel, a chip, Clear all, a tab…), except on a line of the table: there it only closes the pop-up
+    // and does not select the line. It closes on the click, not on the press: closing can redraw the table and the
+    // chips and move the columns, and a press whose target is redrawn or moved before the release gives no click.
+    const outside = (pop, target) => !pop.el.contains(target) && !pop.button.contains(target);
+    document.addEventListener("mousedown", (e) => {
+      const pop = state.colf;
+      if (!pop) return;
+      pop.pressed = outside(pop, e.target);
+      if (pop.pressed && e.button !== 0) closeColumnFilter(true, false);     // a right or middle press: no click comes
+    }, true);
+    document.addEventListener("mouseup", () => {
+      const pop = state.colf;
+      // released far from where it was pressed, no click may come: close all the same, once any click is done
+      if (pop && pop.pressed) setTimeout(() => { if (state.colf === pop) closeColumnFilter(true, false); }, 0);
+    }, true);
+    document.addEventListener("click", (e) => {
+      const pop = state.colf;
+      if (!pop || !outside(pop, e.target)) return;
+      const onLines = Boolean(pop.view.tbody && pop.view.tbody.contains(e.target));
+      closeColumnFilter(true, false);
+      if (onLines) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
 
     loadCustomers();
     refreshHealth();

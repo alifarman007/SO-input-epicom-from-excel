@@ -47,7 +47,8 @@ ol, ul { padding: 0; list-style: none; }
 a { color: var(--blue); text-underline-offset: 4px; }
 a:hover { color: var(--navy); }
 code { font-family: var(--mono); font-size: 0.9em; }
-:focus-visible { outline: none; box-shadow: var(--ring); }
+/* the ring is a shadow; the transparent outline shows in Windows high contrast (forced colours), where shadows are dropped */
+:focus-visible { outline: 2px solid transparent; outline-offset: 1px; box-shadow: var(--ring); }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 
@@ -286,9 +287,13 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .filter::placeholder { color: var(--muted); }
 .filter:focus-visible { border-color: var(--blue); }
 .caption { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.caption.is-frozen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* while a column filter is open */
 
 .table-wrap { max-height: min(70vh, 720px); overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-2xl);
   background: var(--surface); box-shadow: var(--elev-card); }
+.table-wrap:focus-visible { box-shadow: var(--ring), var(--elev-card); }
+/* the room for the scroll bar is kept when there is none: the columns (and their filter funnels) do not move */
+.table-wrap { scrollbar-gutter: stable; }
 .grid { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .grid th { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line);
   background: #f7f8fb; color: var(--muted); font-size: 12px; font-weight: 500;
@@ -417,6 +422,56 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .file-tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: var(--blue-tint); color: var(--navy);
   font: 500 12.5px/1.5 var(--mono); }
 .json-note { margin: 0 0 12px; color: var(--warn); }
+
+/* column filters: a funnel in every heading (blue and filled when the column is filtered), the pop-up, the chips */
+.th-in { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.grid th.is-filtered { color: var(--navy); }
+.colf-btn { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; margin: -4px -6px -4px 0; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; transition: background-color .15s, color .15s; }
+.colf-btn:hover, .colf-btn.is-open { background: var(--line); color: var(--ink); }
+.colf-btn.is-on { background: var(--blue-tint); color: var(--blue); }
+.colf-btn.is-on:hover, .colf-btn.is-on.is-open { background: color-mix(in srgb, var(--blue) 18%, var(--surface)); color: var(--navy); }
+.colf-icon { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.colf-btn.is-on .colf-icon { fill: currentColor; }
+
+.colf { position: fixed; z-index: 40; top: 0; left: 0; display: flex; flex-direction: column; width: 300px;
+  max-width: calc(100vw - 16px); padding: 12px; overflow: hidden; border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xl); background: var(--surface); color: var(--ink); box-shadow: var(--elev-float); }
+.colf:focus, .colf-list:focus { outline: none; }
+.colf:focus-visible { box-shadow: var(--elev-float); }
+.colf-title { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 2px 8px;
+  font-size: 13px; font-weight: 600; }
+.colf-sub { color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.colf-search { flex: none; width: 100%; }
+.colf-all, .colf-opt { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 6px; font-size: 13px;
+  cursor: pointer; user-select: none; }
+.colf-all { flex: none; margin-top: 8px; font-weight: 500; }
+.colf-all:hover, .colf-opt:hover { background: var(--bg); }
+.colf-all input, .colf-opt input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.colf-all input:disabled { cursor: not-allowed; }
+.colf-list { flex: 1 1 auto; min-height: 0; max-height: 300px; margin: 2px 0 0; padding-top: 2px; overflow-y: auto;
+  overscroll-behavior: contain; border-top: 1px solid var(--line-soft); }
+.colf-val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colf-n { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.colf-note { flex: none; padding: 6px 8px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.colf-foot { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 10px;
+  border-top: 1px solid var(--line-soft); }
+.colf-foot .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+.colf-foot .colf-clear { margin-right: auto; padding: 0 6px; }
+
+.colf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: -2px 0 12px; }
+.colf-chips-label { color: var(--muted); font-size: 13px; }
+.colf-chip { display: inline-flex; align-items: center; min-width: 0; max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, var(--line)); border-radius: 999px; background: var(--blue-tint);
+  color: var(--navy); font-size: 12.5px; line-height: 1.4; }
+.colf-chip-text { min-width: 0; min-height: 24px; max-width: 420px; overflow: hidden; padding: 3px 2px 3px 10px; border: 0; border-radius: 999px 0 0 999px;
+  background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.colf-chip-text:hover { text-decoration: underline; text-underline-offset: 3px; }
+.colf-chip-col { font-weight: 600; }
+.colf-chip-x { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: 0 1px 0 2px; padding: 0; border: 0;
+  border-radius: 50%; background: none; color: inherit; font: 15px/1 var(--sans); cursor: pointer; }
+.colf-chip-x:hover { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+.colf-chips .link-btn { margin-left: 2px; font-size: 13px; }
 
 .json-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .copy-status { color: var(--muted); font-size: 13px; font-weight: 500; }

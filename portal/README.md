@@ -29,6 +29,20 @@ help to find the lines still open; a bar shows how many lines have one. The JSON
 Assignments live only in the page: the page asks before a new file, another customer, Run again or
 closing the page would lose file numbers that were not copied or downloaded.
 
+**Column filters.** Every column of the order lines (PO / Order plan / Source, Style, Colour, Size, dates,
+Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
+number of lines; **type** in its search box to find values (the values found are ticked), or **tick** the ones
+to show. The table follows at once; **OK** (Enter, or a click outside) keeps the filter, **Cancel** (Escape)
+puts back the one before. Each list only shows the values left by the other filters, the filter box and the
+switch, so filters narrow down step by step. Numbers and dates are listed in order, sizes in size order
+(XS, S, M, L, XL…), empty cells as "(Blanks)". The filters in use are listed above the table: × removes one,
+**Clear all** removes all; a filtered column's heading is blue. "File numbers in use" shows the lines of one
+file number through the File no filter. Filters only change what is shown: the JSON always has every line.
+Keyboard: ↓ ↑ (Home, End, Page Up/Down) move through the values, Space ticks, Enter is OK, Escape is
+Cancel. A click on a line while a filter is open only closes the filter (the line is not selected). While a
+filter is open the table shows its first 100 lines (so each tick is quick on big files), the columns keep
+their widths, and the list of filters in use is updated when it closes.
+
 **Walmart: days gap and delivery date.** The date in a Walmart AEX file is the **in-store date**, so the
 page shows it as "In-store date" and the delivery date is empty at first. **Assign** opens a pop-up with
 one row per in-store date of the selected lines: In store (read only), Days gap (80 to begin with; ▲ ▼,
