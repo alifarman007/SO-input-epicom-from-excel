@@ -146,6 +146,9 @@ AMAZON_SHEETS = ("vendor central excel output", "vendor central feedback")
 # extractor reads, next to Yarn / Fabric / Trim) and the Finished Goods Order List ("ExcelOut(PO)" + "ExcelOut(DO)")
 UNIQLO_SHEETS = ("excelout(color)", "excelout(po)")
 UNIQLO_MORE = ("excelout(yarn)", "excelout(fabric)", "excelout(trim)", "excelout(do)")
+# the Quince forecast export ("Detail Export"): a sheet "Detail". The name is common, so it counts only when no other
+# customer matches (another customer's file with an extra "Detail" sheet stays that customer's)
+QUINCE_SHEET = "detail"
 
 
 def normalise(name: str) -> str:
@@ -167,6 +170,8 @@ def detect_customer(sheets: list[str]) -> Detection:
     compact = [name.replace(" ", "") for name in names]             # "ExcelOut (PO)" too
     if any(name in compact for name in UNIQLO_SHEETS):
         scores["uniqlo"] = sum(name in compact for name in UNIQLO_SHEETS + UNIQLO_MORE)
+    if QUINCE_SHEET in names and not scores:
+        scores["quince"] = 1
     candidates = sorted(scores, key=lambda customer: -scores[customer])
     note = None
     if "asin data" in names and "amazon" not in scores:

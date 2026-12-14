@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, UNIQLO_FG, UNIQLO_RM, WALMART_2517,
-                      WALMART_3250, WALMART_LOCK, amazon_commit, sample, workbook, zip_bytes)
+from conftest import (AMAZON_MASTER_FILE, AMAZON_ORDER, DUNNES_ORDER, OLE2, QUINCE_FILE, UNIQLO_FG, UNIQLO_RM,
+                      WALMART_2517, WALMART_3250, WALMART_LOCK, amazon_commit, quince_forecast, sample, workbook,
+                      zip_bytes)
 from so_portal.detect import check_workbook, detect_customer, normalise, sheet_names, sniff
 from so_portal.errors import PortalError
 
@@ -16,6 +17,7 @@ AMAZON_SHEETS = ["Intro", "Instructions for Vendors", "Vendor Central Excel Outp
 DUNNES_SHEETS = ["87804- GRP", "87808 ONL", "SKU"]
 UNIQLO_RM_SHEETS = ["ExcelOut(Yarn)", "ExcelOut(Fabric)", "ExcelOut(Color)", "ExcelOut(Trim)"]
 UNIQLO_FG_SHEETS = ["ExcelOut(PO)", "ExcelOut(DO)"]
+QUINCE_SHEETS = ["Detail"]
 
 
 # --- sniffing ----------------------------------------------------------------------------------
@@ -114,6 +116,9 @@ def test_normalise():
     (UNIQLO_FG_SHEETS, "uniqlo"),
     (["excelout(color)"], "uniqlo"),
     (["ExcelOut (PO)"], "uniqlo"),
+    (QUINCE_SHEETS, "quince"),
+    (["  DETAIL "], "quince"),
+    (["Notes", "detail"], "quince"),
 ])
 def test_detect_customer(sheets, customer):
     detection = detect_customer(sheets)
@@ -124,7 +129,8 @@ def test_detect_customer(sheets, customer):
 
 
 @pytest.mark.parametrize("sheets", [[], ["Sheet1"], ["SKU"], ["87804- GRP"], ["Summary", "Pack Details - IS"],
-                                    ["Store Summary 2"], ["ExcelOut(DO)"], ["ExcelOut(Yarn)", "ExcelOut(Trim)"]])
+                                    ["Store Summary 2"], ["ExcelOut(DO)"], ["ExcelOut(Yarn)", "ExcelOut(Trim)"],
+                                    ["Details"], ["Detail 2"]])
 def test_detect_nothing(sheets):
     detection = detect_customer(sheets)
     assert (detection.customer, detection.candidates, detection.note) == (None, [], None)
@@ -142,9 +148,19 @@ def test_detect_several_customers():
     assert detection.candidates == ["walmart", "amazon"]   # the stronger signal first
 
 
+def test_detect_quince_next_to_another_customer():
+    """'Detail' is a common sheet name: it counts for Quince only when no other customer matches, so another
+    customer's workbook with an extra 'Detail' sheet is still recognised as that customer's."""
+    for sheets, customer in (([*WALMART_SHEETS, "Detail"], "walmart"), ([*DUNNES_SHEETS, "Detail"], "dunnes"),
+                             ([*AMAZON_SHEETS, "detail"], "amazon"), (["Detail", *UNIQLO_FG_SHEETS], "uniqlo"),
+                             (["Sheet1", "DETAIL"], "quince")):
+        detection = detect_customer(sheets)
+        assert (detection.customer, detection.candidates) == (customer, [customer])
+
+
 @pytest.mark.parametrize("path, customer", [(AMAZON_ORDER, "amazon"), (DUNNES_ORDER, "dunnes"),
                                             (WALMART_3250, "walmart"), (WALMART_2517, "walmart"),
-                                            (AMAZON_MASTER_FILE, None)])
+                                            (QUINCE_FILE, "quince"), (AMAZON_MASTER_FILE, None)])
 def test_sample_files_detected(path, customer):
     data = sample(path).read_bytes()
     assert check_workbook(data, path.name) == "xlsx"
@@ -156,3 +172,10 @@ def test_uniqlo_sample_files_detected(path, kind):
     data = sample(path).read_bytes()
     assert check_workbook(data, path.name) == kind
     assert detect_customer(sheet_names(data)).customer == "uniqlo"
+
+
+def test_quince_synthetic_file_detected():
+    data = quince_forecast()
+    assert check_workbook(data, "forecast.xlsx") == "xlsx"
+    assert sheet_names(data) == ["Detail"]
+    assert detect_customer(sheet_names(data)).customer == "quince"

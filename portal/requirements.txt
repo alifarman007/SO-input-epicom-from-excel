@@ -6,4 +6,5 @@ python-multipart==0.0.34
 -e ../dunnes
 -e ../walmart
 -e ../uniqlo
+-e ../quince
 -e .

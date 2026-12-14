@@ -2,6 +2,8 @@
    the buyer's file numbers, and give the JSON (with file_no on every line). Walmart only: its file has
    in-store dates; a pop-up on Assign asks for the days gap that gives the delivery dates.
    Every column of the order lines has a filter (Excel's way: type to search its values, tick the ones to show).
+   Quince only: its file has no sizes; a card asks for each style's size ratio (%), and Calculate reads the file again
+   with it (the server splits the units into sizes).
    Plain JavaScript, no build step, no external requests. Server and file data never go into
    innerHTML: the DOM is built with createElement / textContent only. */
 "use strict";
@@ -28,6 +30,9 @@
   // days gap. The pop-up on Assign starts with this many days.
   const DAYS_GAP = { __proto__: null, walmart: 80 };
   const MAX_DAYS_GAP = 365;
+  // Customers whose file has no sizes (Quince) list the sizes of their size ratio (GET /api/customers: ratio_sizes).
+  // A style's percentages must add up to 100 ± this, as the server checks (figures rounded in a mail).
+  const RATIO_TOLERANCE = 0.5;
 
   // Built-in copy of GET /api/customers (default limit 50 MB), used until (or if) that call answers.
   // A customer with file2 (Uniqlo) sends two files; the page then takes both.
@@ -40,11 +45,13 @@
       extensions: [".xlsx", ".xlsm"] },
     { id: "uniqlo", name: "Uniqlo", file: "Raw Material Order List Report (sheet 'ExcelOut(Color)')",
       file2: "Finished Goods Order List (sheet 'ExcelOut(PO)')", extensions: [".xlsx", ".xlsm", ".xls"] },
+    { id: "quince", name: "Quince", file: "Forecast file (sheet 'Detail')", file2: "",
+      extensions: [".xlsx", ".xlsm", ".xls"], ratioSizes: ["XS", "S", "M", "L", "XL", "XXL", "XXXL"] },
   ];
   // __proto__: null, so a key from the data such as "constructor" finds nothing.
   const TOTAL_LABELS = {
     __proto__: null, lines: "Order lines", quantity: "Units", styles: "Styles", delivery_dates: "Delivery dates",
-    pos: "POs", undated_quantity: "Units without date", order_plans: "Order plans",
+    pos: "POs", undated_quantity: "Units without date", order_plans: "Order plans", file_quantity: "Units in the file",
   };
   const FILE_LABELS = { __proto__: null, raw_material: "Raw material file", finished_goods: "Finished goods file" };
   const SOURCE_LABELS = { __proto__: null, STORE_IS: "Store IS", STORE_REPL: "Store REPL", ONLINE_REPL: "Online REPL" };
@@ -52,6 +59,7 @@
   const FILE_COL = { key: "file_no", label: "File no", file: true };
   const ICONS = { pass: "✓", warn: "!", error: "×", neutral: "–" };
   const nf = new Intl.NumberFormat("en-US");
+  const pctf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });   // a percentage: 100, 99.9, 32.25
   const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" }); // "9" before "10"
 
   // ---------------------------------------------------------------- small helpers
@@ -135,6 +143,12 @@
     fileLists: new Map(), // file numbers loaded in this visit, per "customer|buyer" (Reload asks again)
     buyers: new Map(),   // per customer: the buyer name the user asked for (when not the default one)
     colf: null,          // the column filter pop-up that is open (one at a time)
+    // Quince: the size ratio typed on the page (see ratioToUpload): {key (the file), values: style -> Map(size -> text
+    // typed), all: size -> the text of an "All styles" box, applied: the ratio sent with the file (after Calculate) or
+    // null, undo: the ratio applied before a Calculate that has no answer yet, carried: typed for another file}
+    ratio: null,
+    calculating: null,   // Calculate was pressed: {top: where its button was in the window}, for the run it starts
+    afterRatio: null,    // …the same for that run ({top, run}): the card stays in place when the lines come
   };
 
   // ---------------------------------------------------------------- customers
@@ -185,7 +199,8 @@
     if (!isObject(data) || !Array.isArray(data.customers)) return null;
     const list = data.customers.filter((c) => isObject(c) && typeof c.id === "string" && c.id && c.id !== "auto")
       .map((c) => ({ id: c.id, name: String(c.name || c.id), file: String(c.file || ""), file2: String(c.file2 || ""),
-        extensions: Array.isArray(c.extensions) ? c.extensions.map((e) => String(e).toLowerCase()) : [] }));
+        extensions: Array.isArray(c.extensions) ? c.extensions.map((e) => String(e).toLowerCase()) : [],
+        ratioSizes: Array.isArray(c.ratio_sizes) ? c.ratio_sizes.filter((z) => typeof z === "string" && z.trim()) : [] }));
     return list.length ? list : null;
   }
 
@@ -342,7 +357,13 @@
     const customer = selectedCustomer();
     const runId = ++state.run;
     state.customer = customer;
-    clearResult();
+    // Calculate (Quince): the result stays on screen, greyed out and inert, until the new one comes, so the page does
+    // not jump and the second click of a double-click does not land on whatever would move under the pointer
+    const calc = state.calculating;
+    state.calculating = null;
+    state.afterRatio = calc && customer ? { top: calc.top, run: runId } : null;
+    if (state.afterRatio) holdResult();
+    else clearResult();
     if (!customer) {
       const names = files.map((f) => `'${f.name}'`).join(" and ");
       setBanner("warn", "Choose the customer", files.length > 1
@@ -367,15 +388,17 @@
     }
     if (runId !== state.run) return;
     if (problem) showError(problem);
-    else upload(send, customer, runId);
+    else upload(send, customer, runId, ratioToUpload(customer, send));
   }
 
-  /** POST the file(s): 'file', and 'file2' for a two-file customer (Uniqlo; the server tells them apart). */
-  function upload(files, customer, runId) {
+  /** POST the file(s): 'file', and 'file2' for a two-file customer (Uniqlo; the server tells them apart); Quince: the
+      size ratio in 'size_ratio' once it was calculated. */
+  function upload(files, customer, runId, ratio) {
     const form = new FormData();
     form.append("customer", customer);
     form.append("file", files[0], files[0].name);
     if (files[1]) form.append("file2", files[1], files[1].name);
+    if (ratio) form.append("size_ratio", JSON.stringify(ratio));
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
     const finish = (handler) => () => {
@@ -502,9 +525,23 @@
   function clearResult() {
     state.view = null;
     closeColumnFilter(true, false);
+    releaseResult();
     els.banner.className = "banner";
     els.banner.replaceChildren();
     els.result.replaceChildren();
+  }
+
+  /** Keep the result on screen while it is made again (Calculate), greyed out and not usable. */
+  function holdResult() {
+    closeColumnFilter(true, false);
+    state.view = null;                 // (handlers of the old view stop: they check state.view)
+    els.result.inert = true;
+    els.result.classList.add("is-held");
+  }
+
+  function releaseResult() {
+    els.result.inert = false;
+    els.result.classList.remove("is-held");
   }
 
   function setBanner(kind, title, message, hint, id) {
@@ -520,17 +557,21 @@
 
   function showCancelled() {
     clearResult();
+    undoCalculate(null);
     setBanner("neutral", "Cancelled.", "Press Run again to read the file again, or choose another file.");
   }
 
   function showError(error) {
     clearResult();
+    undoCalculate(error);
     setBanner("error", `ERROR · ${error.code}`, error.message, error.hint, error.id);
     const parts = [];
     if (error.local) parts.push(h("p", { className: "note" }, "Checked in the browser: the file was not sent to the server."));
     if (error.envelope) parts.push(rawDetails("Response JSON", JSON.stringify(error.envelope, null, 2)));
     else if (error.raw) parts.push(rawDetails(`Response (HTTP ${error.http})`, error.raw));
     els.result.replaceChildren(...parts);
+    // the control that had the focus (e.g. Calculate) is gone: Run again takes it, so the keyboard can go on
+    if (!document.activeElement || document.activeElement === document.body) els.runAgain.focus({ preventScroll: true });
   }
 
   function rawDetails(title, text) {
@@ -539,13 +580,19 @@
 
   function showReport(report) {
     const status = String(report.status || "");
-    if (status === "PASS") setBanner("pass", "PASS — ready for the ERP", report.message);
+    releaseResult();
+    const ratio = ratioView(report);   // Quince: the size ratio card (null for a customer whose file has sizes)
+    const asking = Boolean(ratio && !ratio.applied && ratio.rows.length);   // no ratio sent yet: no lines, the card asks
+    if (asking) {
+      setBanner("neutral", "Enter the size ratio", `This ${report.customer_name || "Quince"} file has the units of each `
+        + "style and colour, but no sizes. Enter each style's size ratio (%) below, then press Calculate.");
+    } else if (status === "PASS") setBanner("pass", "PASS — ready for the ERP", report.message);
     else setBanner("warn", `${status || "CHECK FAILED"} — check the problems below before using these lines`, report.message);
     const daysGap = DAYS_GAP[report.customer] || 0;  // 0: the file gives the delivery date itself
     const orders = daysGap ? report.orders.map(inStoreLine) : report.orders;
     const cols = columnsFor(orders);
     const view = {
-      report, orders, daysGap, cols,
+      report, orders, daysGap, cols, ratio, asking,
       fcols: [...cols, FILE_COL],  // the columns with a filter
       colFilters: new Map(),       // column key -> Set of the values shown (BLANK: empty cells); no entry: not filtered
       allUnits: orders.reduce((sum, o) => sum + quantityOf(o), 0),
@@ -563,12 +610,27 @@
       version: 0, jsonVersion: -1, jsonText: null, shownVersion: -1, savedVersion: 0,
     };
     state.view = view;
-    els.result.replaceChildren(...[factsEl(view), undatedNote(view), problemsEl(report), tabsEl(view)].filter(Boolean));
-    renderRows(view, true);
-    updateFilterUi(view);
+    els.result.replaceChildren(...[factsEl(view), sourceNote(report), undatedNote(view), problemsEl(report, asking),
+      ratio && ratio.rows.length ? ratioCard(view) : null, asking ? null : tabsEl(view)].filter(Boolean));
+    if (!asking) {
+      renderRows(view, true);
+      updateFilterUi(view);
+    }
     if (orders.length) {
       updateProgress(view);
       loadFileNumbers(view, state.buyers.get(String(report.customer || "")) || "", false);
+    }
+    // the lines of a Calculate: its button stays where it was in the window (the facts and problems above the card may
+    // have changed height), and keeps the focus
+    const after = state.afterRatio;
+    state.afterRatio = null;
+    if (ratio && state.ratio) {
+      state.ratio.undo = null;             // the ratio sent is now the one on screen
+      if (ratio.applied) state.ratio.carried = false;
+    }
+    if (after && after.run === state.run && ratio && ratio.ui.calc) {
+      window.scrollBy(0, ratio.ui.calc.getBoundingClientRect().top - after.top);
+      ratio.ui.calc.focus({ preventScroll: true });
     }
   }
 
@@ -598,13 +660,36 @@
     const totals = isObject(report.totals) ? report.totals : { lines: view.orders.length, quantity: view.allUnits };
     for (const [key, value] of Object.entries(totals)) {
       if (key === "undated_quantity" && !(Number(value) > 0)) continue;
+      if (view.asking && key !== "file_quantity") continue;     // Quince before Calculate: no lines yet
+      // Quince after Calculate: the units in the file only when some of them are not in the lines
+      if (!view.asking && key === "file_quantity" && Number(value) === Number(totals.quantity)) continue;
       const label = view.daysGap && key === "delivery_dates" ? "In-store dates" : TOTAL_LABELS[key] || humanise(key);
       items.push(fact(label, fmtValue(value), "fact-num"));
+    }
+    if (view.asking) {                                          // …but the styles and colours to give a ratio
+      items.push(fact("Styles", fmtValue(view.ratio.rows.length), "fact-num"),
+        fact("Colours", fmtValue(view.ratio.colours), "fact-num"));
     }
     return h("dl", { className: "facts" }, items);
   }
 
   const fact = (label, value, className) => h("div", { className: `fact ${className}` }, h("dt", {}, label), h("dd", {}, value));
+
+  /** Quince: where the units and the delivery date come from (the file's last month column, its Export Date). */
+  function sourceNote(report) {
+    const src = isObject(report.source) ? report.source : null;
+    const used = src && isObject(src.quantity_column) ? src.quantity_column : null;
+    if (!used || typeof used.header !== "string") return null;
+    const others = Array.isArray(src.other_quantity_columns) ? src.other_quantity_columns.filter(isObject) : [];
+    const kinds = isObject(src.attributes) ? Object.keys(src.attributes).filter((k) => k !== "(blank)") : [];
+    let text = `Units: the column “${used.header}” (the last month)${kinds.length > 1 ? `, ${kinds.join(" + ")}` : ""}`;
+    if (others.length) {
+      text += `; not used: ${others.map((m) => `“${m.header}” (${plural(Number(m.quantity) || 0, "unit", "units")})`).join(", ")}`;
+    }
+    const date = isObject(src.export_date) ? src.export_date : {};
+    if (date.date) text += `. Delivery date: the Export Date ${date.text || ""} → ${date.date}${date.read_as ? ` (${date.read_as})` : ""}`;
+    return h("p", { className: "note" }, `${text}.`);
+  }
 
   function undatedNote(view) {
     const [key, name] = view.daysGap ? ["in_store_date", "in-store date"] : ["delivery_date", "delivery date"];
@@ -615,9 +700,11 @@
 
   // ---------------------------------------------------------------- problems
 
-  function problemsEl(report) {
+  /** Errors, check failures and warnings. ``asking`` (Quince before Calculate): its "no size ratio" error is left out,
+      as the size ratio card asks for it. */
+  function problemsEl(report, asking) {
     const list = (v) => (Array.isArray(v) ? v : []);
-    const errors = list(report.errors);
+    const errors = list(report.errors).filter((e) => !(asking && isObject(e) && e.code === "SIZE_RATIO_MISSING"));
     const failures = isObject(report.validation) ? list(report.validation.failures) : [];
     const warnings = list(report.warnings);
     const groups = [];
@@ -758,10 +845,9 @@
     const ui = view.ui;
     const filter = h("input", { type: "search", className: "filter", placeholder: "Filter: style, colour, size, date, file no…",
       "aria-label": "Filter the order lines", autocomplete: "off", spellcheck: "false" });
-    let timer = 0;
     filter.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { view.query = filter.value.trim(); applyFilter(view); }, 150);
+      clearTimeout(view.filterTimer);
+      view.filterTimer = setTimeout(() => applyFilterBox(view), 150);
     });
     ui.filter = filter;
     // which lines: all, the ones still without a file number, or the ones with one
@@ -785,13 +871,20 @@
     ui.headBox.addEventListener("click", () => toggleAllShown(view));
     ui.colfButtons = new Map();    // column key -> its filter button in the header
     ui.chips = h("div", { className: "colf-chips", hidden: true });   // the column filters in use
+    // the lines the table shows, as an Excel file (no lines in the file: no button). One file per press: a held
+    // Enter or the 2nd click of a double-click gives no other one.
+    ui.excelLabel = h("span", {}, "Download Excel");
+    ui.excel = view.orders.length ? h("button", { type: "button", className: "btn btn-excel", onkeydown: noRepeat,
+      onclick: (e) => { if (e.detail < 2) downloadExcel(view, e); } }, downloadIcon(), ui.excelLabel) : null;
+    ui.excelStatus = h("span", { className: "excel-status", role: "status" });
     const head = h("tr", {}, h("th", { scope: "col", className: "sel" }, ui.headBox),
       view.cols.map((c) => headCell(view, c, c.num ? "num" : null)),
       headCell(view, FILE_COL, "file-cell"));
     view.wrap = h("div", { className: "table-wrap", tabindex: "0", role: "region", "aria-label": "Order lines" },
       h("table", { className: "grid grid-select" }, h("thead", {}, head), view.tbody), view.empty);
     return [view.orders.length ? assignPanel(view) : null,
-      h("div", { className: "lines-tools" }, h("div", { className: "lines-find" }, filter, ui.showSeg), view.caption),
+      h("div", { className: "lines-tools" }, h("div", { className: "lines-find" }, filter, ui.showSeg),
+        h("div", { className: "lines-out" }, view.caption, ui.excel, ui.excelStatus)),
       ui.chips, view.wrap, view.more];
   }
 
@@ -836,6 +929,7 @@
     view.caption.textContent = `Showing ${nf.format(end)} of ${plural(total, "line", "lines")} · ${plural(units, "unit", "units")}`
       + (view.matches ? ` · filtered from ${nf.format(view.orders.length)}` : "");
     view.caption.title = view.caption.textContent;            // (cut short while a filter pop-up is open)
+    updateExcelUi(view);
     updateAssignUi(view);
   }
 
@@ -850,6 +944,13 @@
     const what = [view.query ? `“${view.query}”` : "", columns ? (columns === 1 ? "the column filter" : "the column filters") : ""]
       .filter(Boolean).join(" and ");
     return `No lines match ${what}${among}.`;
+  }
+
+  /** The text of the filter box takes effect (150 ms after the last key; at once for Download Excel). */
+  function applyFilterBox(view) {
+    clearTimeout(view.filterTimer);
+    view.query = view.ui.filter.value.trim();
+    applyFilter(view);
   }
 
   /** The filter box, the All / Without file no / With file no switch and the column filters. */
@@ -981,16 +1082,21 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
 
-  /** The funnel icon (lucide "funnel"); filled when the column is filtered (style.css). */
-  function funnelIcon() {
+  /** A lucide icon (24 x 24, drawn with its paths ``ds``), hidden from screen readers. */
+  function svgIcon(className, ds) {
     const svg = document.createElementNS(SVG_NS, "svg");
-    for (const [k, v] of [["class", "colf-icon"], ["viewBox", "0 0 24 24"], ["aria-hidden", "true"], ["focusable", "false"]]) {
+    for (const [k, v] of [["class", className], ["viewBox", "0 0 24 24"], ["aria-hidden", "true"], ["focusable", "false"]]) {
       svg.setAttribute(k, v);
     }
-    svg.appendChild(document.createElementNS(SVG_NS, "path")).setAttribute("d", "M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 "
-      + "14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z");
+    for (const d of ds) svg.appendChild(document.createElementNS(SVG_NS, "path")).setAttribute("d", d);
     return svg;
   }
+
+  /** The funnel icon (lucide "funnel"); filled when the column is filtered (style.css). */
+  const funnelIcon = () => svgIcon("colf-icon", ["M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 "
+    + "14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"]);
+  /** The download icon (lucide "download"). */
+  const downloadIcon = () => svgIcon("btn-icon", ["M12 15V3", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5"]);
 
   /** A held Enter must not press the button again and again (open, close, open…). */
   const noRepeat = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
@@ -1840,7 +1946,8 @@
     view.wrap.focus();
   }
 
-  /** Lines have a file number that was not copied or downloaded since the last change. */
+  /** Lines have a file number that was not copied or downloaded as JSON since the last change (Download Excel does
+      not count: the JSON is what goes into the ERP). */
   const hasUnsaved = (view) => Boolean(view && view.assigned > 0 && view.savedVersion !== view.version);
 
   /** May the result on screen be replaced? Asks first when file numbers would be lost. */
@@ -1848,7 +1955,7 @@
     const view = state.view;
     if (!hasUnsaved(view)) return true;
     return window.confirm(`${plural(view.assigned, "line has", "lines have")} a file number that was not copied or `
-      + "downloaded yet (JSON tab). Discard these file numbers and continue?");
+      + "downloaded as JSON yet (JSON tab; the Excel file does not count). Discard these file numbers and continue?");
   }
 
   // ---------------------------------------------------------------- Walmart: the days gap pop-up
@@ -1954,6 +2061,435 @@
       h("td", {}, h("span", { className: "gap-pick" }, date, calendar)));
     show();
     return row;
+  }
+
+  // ---------------------------------------------------------------- Quince: the size ratio
+  // A Quince file has the units of each style and colour but no sizes: Quince mails the size ratio (% per size). The card
+  // "Size ratio %" lists the file's styles with units, a box per size (ratio_sizes of GET /api/customers) and the Total,
+  // which must be 100% (± RATIO_TOLERANCE), counted exactly as the server counts (on the decimals typed, no rounding).
+  // "All styles" fills a column for every style. A row or a block copied from the mail (or Excel) can be pasted into a box,
+  // as in Excel; a heading row of size names places the values under those sizes, and lines without a percentage (blank
+  // lines, titles) are skipped. A row being typed in is not marked wrong until the cursor leaves it. Calculate reads the
+  // file again with the ratio (field size_ratio; the result stays on screen meanwhile): the server splits each colour's
+  // units into whole units per size, keeping the colour's total, and the lines, file numbers and JSON then work as for
+  // every other customer. The percentages typed are kept per style: Run again sends the ratio again, and another Quince
+  // file starts with the same percentages for its styles (a note asks to check them), but without lines until Calculate.
+
+  const ratioSizesOf = (id) => { const c = customerById(id); return c && Array.isArray(c.ratioSizes) ? c.ratioSizes : []; };
+  const fileKey = (file) => `${file.name}|${file.size}|${file.lastModified}`;
+  const newRatio = (key) => ({ key, values: new Map(), all: new Map(), applied: null, undo: null, carried: false });
+  const hasText = (texts) => [...texts].some((t) => String(t || "").trim());
+  const ratioCell = (el) => (el instanceof HTMLInputElement && el.classList.contains("ratio-input")
+    ? { row: Number(el.dataset.r), col: Number(el.dataset.c) } : null);
+  const anyModifier = (e) => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+
+  /** The size ratio to send with the file(s), or null (a customer whose file has sizes, or before Calculate). Another
+      file never gets the ratio of the last one sent, only the percentages typed (to be checked, then Calculate). */
+  function ratioToUpload(customer, files) {
+    if (!ratioSizesOf(customer).length) return null;
+    const key = fileKey(files[0]);
+    if (!state.ratio || state.ratio.key !== key) {
+      const old = state.ratio;
+      state.ratio = newRatio(key);
+      if (old && (hasText(old.all.values()) || [...old.values.values()].some((m) => hasText(m.values())))) {
+        Object.assign(state.ratio, { values: old.values, all: old.all, carried: true });
+      }
+    }
+    return state.ratio.applied;
+  }
+
+  /** A Calculate gave no result (cancelled, or an error): Run again then sends the ratio of the result shown before it
+      (none: the card asks again). A ratio that the server refused (BAD_REQUEST) is not sent again. */
+  function undoCalculate(error) {
+    state.calculating = null;
+    state.afterRatio = null;
+    const r = state.ratio;
+    if (!r) return;
+    if (r.undo) {
+      r.applied = r.undo.applied;
+      r.undo = null;
+    } else if (error && error.code === "BAD_REQUEST") r.applied = null;
+  }
+
+  /** What the card shows (null when the customer's file has sizes): the styles with units, in the file's order, and
+      whether the lines on screen were made with a ratio. */
+  function ratioView(report) {
+    const sizes = ratioSizesOf(report.customer);
+    if (!sizes.length || !Array.isArray(report.styles)) return null;
+    if (!state.ratio) state.ratio = newRatio(state.files[0] ? fileKey(state.files[0]) : "");
+    const view = { sizes, rows: [], idle: [], units: 0, colours: 0, applied: report.size_ratio != null, ui: {},
+      editing: null, reveal: false };    // editing: the row typed in (-1 All styles); reveal: show every mistake now
+    for (const s of report.styles) {
+      if (!isObject(s) || typeof s.style !== "string" || !s.style) continue;
+      const units = Number(s.quantity);
+      if (!(units > 0)) { view.idle.push(s.style); continue; }
+      const colours = Array.isArray(s.colours) ? s.colours.filter((c) => isObject(c) && Number(c.quantity) > 0).length : 0;
+      // the server's ratio of a style that has none typed on this page (a report made with a ratio the page does not have)
+      if (!state.ratio.values.has(s.style) && isObject(s.ratio)) {
+        state.ratio.values.set(s.style, new Map(sizes.map((z) => [z, s.ratio[z] == null ? "" : String(s.ratio[z])])));
+      }
+      view.rows.push({ style: s.style, product: typeof s.product_name === "string" ? s.product_name : "", units, colours,
+        el: null, inputs: [], total: null, sum: null, why: null });
+      view.units += units;
+      view.colours += colours;
+    }
+    return view;
+  }
+
+  /** A Total cell: the sum, and the reason a row is wrong for screen readers (the row's boxes point to it). */
+  function totalCell(id) {
+    const sum = h("span", { className: "ratio-sum" });
+    const why = h("span", { className: "visually-hidden", id });
+    return { cell: h("td", { className: "num ratio-total" }, sum, why), sum, why };
+  }
+
+  function ratioCard(view) {
+    const r = view.ratio;
+    const ui = r.ui;
+    const th = (text, className) => h("th", { scope: "col", className }, text);
+    ui.allInputs = r.sizes.map((size, k) => ratioInput(-1, k, `All styles: ${size} %`, state.ratio.all.get(size) || ""));
+    ui.allTotal = totalCell("ratio-why-all");
+    const all = h("tr", { className: "ratio-all" },
+      h("th", { scope: "row" }, h("span", { className: "ratio-style" }, "All styles"),
+        h("span", { className: "ratio-product" }, "Fills the column for every style")),
+      h("td", { className: "num ratio-units" }, nf.format(r.units)),
+      ui.allInputs.map((input) => h("td", {}, input)), ui.allTotal.cell);
+    let kept = false;
+    const rows = r.rows.map((row, i) => {
+      const typed = state.ratio.values.get(row.style);
+      if (typed && hasText(typed.values())) kept = true;
+      row.inputs = r.sizes.map((size, k) => ratioInput(i, k, `${row.style}: ${size} %`, typed ? typed.get(size) || "" : ""));
+      ({ cell: row.total, sum: row.sum, why: row.why } = totalCell(`ratio-why-${i}`));
+      row.el = h("tr", { className: "ratio-row" },
+        h("th", { scope: "row" }, h("span", { className: "ratio-style", title: row.style }, row.style),
+          row.product ? h("span", { className: "ratio-product", title: row.product }, row.product) : null),
+        h("td", { className: "num ratio-units", title: plural(row.colours, "colour", "colours") }, nf.format(row.units)),
+        row.inputs.map((input) => h("td", {}, input)), row.total);
+      return row.el;
+    });
+    const table = h("table", { className: "ratio-table" },
+      h("thead", {}, h("tr", {}, th("Style"), th("Units", "num"), r.sizes.map((size) => th(size, "num")), th("Total", "num"))),
+      h("tbody", {}, all, rows));
+    table.addEventListener("input", (e) => onRatioInput(view, e));
+    table.addEventListener("paste", (e) => onRatioPaste(view, e));
+    table.addEventListener("keydown", (e) => onRatioKey(view, e));
+    // a row turns red only when the cursor leaves it (or on Calculate): not at the first number typed
+    table.addEventListener("focusin", (e) => {
+      const at = ratioCell(e.target);
+      if (at && r.editing !== at.row) { r.editing = at.row; updateRatioUi(view); }
+    });
+    table.addEventListener("focusout", (e) => {
+      if (ratioCell(e.relatedTarget) || r.editing === null) return;      // to another box: its focusin follows
+      r.editing = null;
+      updateRatioUi(view);
+    });
+    ui.status = h("p", { className: "ratio-status", "aria-live": "polite" });
+    ui.clear = h("button", { type: "button", className: "btn btn-quiet", onclick: () => clearRatio(view) }, "Clear");
+    // one Calculate per double-click (the 2nd click lands on the new button) or per held Enter
+    ui.calc = h("button", { type: "button", className: "btn btn-primary", onkeydown: noRepeat,
+      onclick: (e) => { if (e.detail < 2) calculate(view); } }, "Calculate");
+    const card = h("section", { className: "card ratio", "aria-labelledby": "ratio-title" },
+      h("div", { className: "ratio-head" }, h("h2", { id: "ratio-title" }, "Size ratio %"),
+        h("p", { className: "ratio-sub" }, "The file has no sizes. Type each style's percentages from the buyer's mail, or "
+          + "copy a row of the mail and paste it into the first box. Calculate splits each colour's units by its style's "
+          + "ratio into whole units per size; the colour's total stays the same.")),
+      kept && state.ratio.carried && !r.applied ? h("p", { className: "ratio-carried" }, "The percentages typed for the "
+        + "previous file are kept for the same styles: check them against the buyer's mail, then press Calculate.") : null,
+      h("div", { className: "ratio-wrap" }, table),
+      r.idle.length ? h("p", { className: "ratio-note" },
+        `Not listed: ${plural(r.idle.length, "style", "styles")} without units (${r.idle.join(", ")}).`) : null,
+      h("div", { className: "ratio-foot" }, ui.status, h("div", { className: "ratio-actions" }, ui.clear, ui.calc)));
+    updateRatioUi(view);
+    return card;
+  }
+
+  /** A percentage box; row -1 is "All styles". */
+  function ratioInput(row, col, label, value) {
+    return h("input", { type: "text", inputmode: "decimal", className: "input ratio-input", autocomplete: "off",
+      spellcheck: "false", maxlength: "12", "aria-label": label, "data-r": row, "data-c": col, value });
+  }
+
+  /** A percentage as typed or pasted ("10.3", "10.3%", "10,3", "010.30") in a plain form ("10.3"); null when it is not
+      a percentage from 0 to 100. The server reads the same text the same way. */
+  function pctText(text) {
+    let s = String(text).trim().replace(/%$/, "").trim();
+    if (s.split(",").length === 2 && !s.includes(".")) s = s.replace(",", ".");
+    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
+    let [whole, frac = ""] = s.split(".");
+    whole = whole.replace(/^0+(?=\d)/, "") || "0";
+    frac = frac.replace(/0+$/, "");
+    const plain = frac ? `${whole}.${frac}` : whole;
+    const v = Number(plain);
+    return Number.isFinite(v) && v >= 0 && v <= 100 ? plain : null;
+  }
+
+  /** The exact sum of plain percentage texts: [the sum in units of 10^-scale (a BigInt), scale]. */
+  function exactSum(texts) {
+    const scale = Math.max(0, ...texts.map((t) => (t.split(".")[1] || "").length));
+    let sum = 0n;
+    for (const t of texts) {
+      const [whole, frac = ""] = t.split(".");
+      sum += BigInt(`${whole}${frac.padEnd(scale, "0")}`);
+    }
+    return [sum, scale];
+  }
+
+  /** (1005004n, 4) -> "100.5004". */
+  function decimalText(units, scale) {
+    if (!scale) return units.toString();
+    const digits = units.toString().padStart(scale + 1, "0");
+    return `${digits.slice(0, -scale)}.${digits.slice(-scale)}`.replace(/\.?0+$/, "");
+  }
+
+  /** The percentages of one row: empty, ok (adds up to 100 ± RATIO_TOLERANCE) or bad (why; sumOnly: every box is a
+      percentage but the sum is wrong; wrong: the boxes that are not percentages), with the plain text per size. */
+  function ratioState(texts, sizes) {
+    const values = [];
+    const wrong = [];
+    texts.forEach((text, k) => {
+      const plain = pctText(text);
+      if (String(text || "").trim() && plain === null) wrong.push(k);
+      values.push(plain === null ? "0" : plain);
+    });
+    const [sum, scale] = exactSum(values);
+    const st = { state: "ok", values, wrong, sum, scale, sumOnly: false, why: "" };
+    if (!hasText(texts)) return { ...st, state: "empty" };
+    if (wrong.length) {
+      return { ...st, state: "bad", why: `${sizes[wrong[0]]}: “${String(texts[wrong[0]]).trim()}” is not a percentage from 0 to 100` };
+    }
+    const one = 10n ** BigInt(scale);
+    const off = sum > 100n * one ? sum - 100n * one : 100n * one - sum;
+    if (sum === 0n) return { ...st, state: "bad", sumOnly: true, why: "every size is 0%" };
+    if (2n * off > BigInt(Math.round(2 * RATIO_TOLERANCE)) * one) {
+      return { ...st, state: "bad", sumOnly: true, why: `adds up to ${decimalText(sum, scale)}%, not 100%` };
+    }
+    return st;
+  }
+
+  function ratioRowState(view, row) {
+    const typed = state.ratio.values.get(row.style);
+    const st = ratioState(view.ratio.sizes.map((size) => (typed ? typed.get(size) || "" : "")), view.ratio.sizes);
+    if (st.state !== "empty" && row.style.trim() === "*") {   // the API reads "*" as every style
+      return { ...st, state: "bad", sumOnly: false, why: "a style named * cannot be given a ratio on this page" };
+    }
+    return st;
+  }
+
+  /** The ratio to send: {style: {size: percent as typed}} of the styles that add up to 100%; null while a style is wrong
+      or none is typed. */
+  function ratioToSend(view) {
+    const out = Object.create(null);           // (a style named "__proto__" stays a style)
+    let any = false;
+    for (const row of view.ratio.rows) {
+      const st = ratioRowState(view, row);
+      if (st.state === "bad") return null;
+      if (st.state !== "ok") continue;
+      out[row.style] = Object.fromEntries(view.ratio.sizes.map((size, k) => [size, st.values[k]]));
+      any = true;
+    }
+    return any ? out : null;
+  }
+
+  /** Show a row's Total (shown: empty, ok, typing or bad) and mark its boxes. */
+  function showRow(total, inputs, st, shown) {
+    total.sum.textContent = shown === "empty" ? "—" : `${decimalText(st.sum, st.scale)}%`;
+    total.cell.className = `num ratio-total${shown === "ok" ? " is-ok" : shown === "bad" ? " is-bad" : ""}`;
+    total.cell.title = shown === "bad" ? st.why.replace(/^./, (c) => c.toUpperCase())
+      : shown === "ok" ? "Adds up to 100%" : shown === "typing" ? "The percentages must add up to 100%" : "No ratio typed yet";
+    total.why.textContent = shown === "bad" ? st.why : "";
+    inputs.forEach((input, k) => {
+      if (shown === "bad" && (st.wrong.length ? st.wrong.includes(k) : true)) {
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", total.why.id);
+      } else {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+      }
+    });
+  }
+
+  /** Each style's Total, the rows in red, the status line and the buttons. */
+  function updateRatioUi(view) {
+    const r = view.ratio;
+    const ui = r.ui;
+    let ok = 0;
+    let typing = 0;
+    let typed = false;
+    let emptyUnits = 0;
+    const bad = [];
+    const empty = [];
+    r.rows.forEach((row, i) => {
+      const st = ratioRowState(view, row);
+      // a sum that is not 100 yet, in the row typed in (every row while "All styles" is typed in): not red yet
+      const shown = st.state === "bad" && st.sumOnly && !r.reveal && (r.editing === i || r.editing === -1) ? "typing" : st.state;
+      showRow({ cell: row.total, sum: row.sum, why: row.why }, row.inputs, st, shown);
+      row.el.classList.toggle("is-bad", shown === "bad");
+      if (row.inputs.some((input) => input.value.trim())) typed = true;
+      if (shown === "ok") ok += 1;
+      else if (shown === "bad") bad.push({ style: row.style, why: st.why });
+      else if (shown === "typing") typing += 1;
+      else { empty.push(row.style); emptyUnits += row.units; }
+    });
+    // the All styles row: its own Total, as a check of what is typed there
+    const allTexts = r.sizes.map((size, k) => ui.allInputs[k].value);
+    const all = ratioState(allTexts, r.sizes);
+    const allShown = all.state === "bad" && all.sumOnly && !r.reveal && r.editing === -1 ? "typing" : all.state;
+    showRow(ui.allTotal, ui.allInputs, all, allShown);
+    if (all.state === "empty") ui.allTotal.sum.textContent = "";
+    if (hasText(allTexts)) typed = true;
+
+    const sending = bad.length || typing ? null : ratioToSend(view);
+    const changed = !r.applied || JSON.stringify(sending) !== JSON.stringify(state.ratio.applied);
+    const totals = isObject(view.report.totals) ? view.report.totals : {};
+    let text;
+    let kind = "";
+    if (bad.length) {
+      text = `${bad[0].style}: ${bad[0].why}.${bad.length > 1 ? ` ${plural(bad.length - 1, "other style", "other styles")} too.` : ""}`
+        + " A style's percentages must add up to 100.";
+      kind = "is-error";
+    } else if (typing) text = "A style's percentages must add up to 100.";
+    else if (!ok) {
+      text = r.applied ? "Every percentage was cleared: the order lines below are still those of the last calculation."
+        : "Type the size ratio of each style: its percentages add up to 100.";
+    } else if (r.applied && !changed) {
+      text = `Calculated: ${plural(Number(totals.lines) || 0, "order line", "order lines")}, ${plural(Number(totals.quantity) || 0, "unit", "units")}.`
+        + (empty.length ? ` ${plural(empty.length, "style has", "styles have")} no ratio: ${empty.join(", ")}.` : "");
+    } else {
+      text = (r.applied ? "Changed since the last calculation. " : "")
+        + `${nf.format(ok)} of ${plural(r.rows.length, "style has", "styles have")} a size ratio.`
+        + (empty.length ? ` Without one, ${empty.length === 1 ? "the other style's" : `the other ${nf.format(empty.length)} styles'`} `
+          + `${plural(emptyUnits, "unit gets", "units get")} no order lines.` : "")
+        + " Press Calculate.";
+      kind = r.applied ? "is-warn" : "";
+    }
+    if (ui.status.textContent !== text) ui.status.textContent = text;   // (read out by screen readers when it changes)
+    ui.status.className = `ratio-status${kind ? ` ${kind}` : ""}`;
+    ui.calc.disabled = !sending;
+    ui.calc.textContent = r.applied ? "Calculate again" : "Calculate";
+    ui.calc.title = sending ? "Split the units into sizes by this ratio"
+      : bad.length || typing ? "Every style typed must add up to 100% first" : "Type a size ratio first";
+    ui.clear.disabled = !typed;
+  }
+
+  /** Typing in a box: a style's box keeps what was typed; an "All styles" box gives every style the same. */
+  function onRatioInput(view, e) {
+    const at = ratioCell(e.target);
+    if (!at) return;
+    const r = view.ratio;
+    const size = r.sizes[at.col];
+    if (at.row < 0) {
+      state.ratio.all.set(size, e.target.value);
+      for (const row of r.rows) setRatioText(row, size, at.col, e.target.value, true);
+    } else setRatioText(r.rows[at.row], size, at.col, e.target.value, false);
+    r.reveal = false;
+    updateRatioUi(view);
+  }
+
+  /** Keep ``text`` as a style's percentage of ``size`` (and show it in its box when ``show``). */
+  function setRatioText(row, size, col, text, show) {
+    let typed = state.ratio.values.get(row.style);
+    if (!typed) {
+      typed = new Map();
+      state.ratio.values.set(row.style, typed);
+    }
+    typed.set(size, text);
+    if (show) row.inputs[col].value = text;
+  }
+
+  /** Paste: a block copied from the mail or Excel (cells split by tabs, else by spaces; rows by line breaks) fills the
+      boxes from the one pasted into, to the right and down, as in Excel ("All styles": its first line, for every style).
+      A heading row of size names (XS S M …) puts the values under those sizes instead. Lines without a percentage (a
+      blank line, a title) are skipped, and so are the empty cells at the end of a line. A single value: the browser. */
+  function onRatioPaste(view, e) {
+    const at = ratioCell(e.target);
+    if (!at || !e.clipboardData) return;
+    const r = view.ratio;
+    let grid = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n").split("\n").map((line) => {
+      const cells = (line.includes("\t") ? line.split("\t") : line.replace(/\s+%/g, "%").trim().split(/\s+/))
+        .map((cell) => cell.trim());
+      while (cells.length && !cells[cells.length - 1]) cells.pop();
+      return cells;
+    });
+    const sizeAt = (cell) => r.sizes.findIndex((size) => size.toLowerCase() === cell.toLowerCase());
+    let columns = null;                               // from a heading row: cell k goes to the size columns[k]
+    const head = grid.findIndex((cells) => cells.length > 0);
+    if (head >= 0 && grid[head].every((cell) => !cell || sizeAt(cell) >= 0)) {
+      columns = grid[head].map((cell) => (cell ? sizeAt(cell) : -1));
+      grid = grid.slice(head + 1);
+    }
+    grid = grid.filter((cells) => cells.some((cell) => pctText(cell) !== null));
+    if (!columns && grid.length < 2 && (!grid.length || grid[0].length < 2)) return;
+    e.preventDefault();
+    grid.forEach((cells, dr) => {
+      if (at.row < 0 && dr > 0) return;
+      const row = at.row < 0 ? null : r.rows[at.row + dr];
+      if (at.row >= 0 && !row) return;
+      cells.forEach((cell, dc) => {
+        const col = columns ? (dc < columns.length ? columns[dc] : -1) : at.col + dc;
+        if (col < 0 || col >= r.sizes.length) return;
+        if (row) setRatioText(row, r.sizes[col], col, cell, true);
+        else {
+          r.ui.allInputs[col].value = cell;
+          state.ratio.all.set(r.sizes[col], cell);
+          for (const style of r.rows) setRatioText(style, r.sizes[col], col, cell, true);
+        }
+      });
+    });
+    r.reveal = false;
+    updateRatioUi(view);
+  }
+
+  /** Enter: Calculate. ↑ ↓: the same size in the row above or below (with Shift, Ctrl, Alt: as in any text box). */
+  function onRatioKey(view, e) {
+    const at = ratioCell(e.target);
+    if (!at || anyModifier(e)) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat) calculate(view);
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const r = view.ratio;
+    const row = at.row + (e.key === "ArrowDown" ? 1 : -1);
+    const next = row === -1 ? r.ui.allInputs[at.col] : row >= 0 && r.rows[row] ? r.rows[row].inputs[at.col] : null;
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+    next.select();
+  }
+
+  /** Calculate: read the file again with this ratio; the server splits the units (asks first when file numbers given
+      to the lines on screen would be lost). With a style still wrong, its mistake is shown instead. */
+  function calculate(view) {
+    const r = view.ratio;
+    if (state.busy || state.view !== view || !r || !r.ui.calc) return;
+    const ratio = ratioToSend(view);
+    if (!ratio) {
+      r.reveal = true;
+      updateRatioUi(view);
+      return;
+    }
+    if (!confirmDiscard()) return;
+    state.ratio.undo = { applied: state.ratio.applied };
+    state.ratio.applied = ratio;
+    state.calculating = { top: r.ui.calc.getBoundingClientRect().top };
+    r.ui.status.textContent = "Calculating…";
+    r.ui.status.className = "ratio-status";
+    run();
+  }
+
+  /** Clear every box. The lines on screen stay until the next Calculate; Run again reads the file without a ratio. */
+  function clearRatio(view) {
+    if (!window.confirm("Clear every percentage of the size ratio?")) return;
+    for (const row of view.ratio.rows) state.ratio.values.set(row.style, new Map());  // (not filled again from the server)
+    state.ratio.all.clear();
+    state.ratio.applied = null;
+    state.ratio.carried = false;
+    for (const input of view.ratio.ui.allInputs) input.value = "";
+    for (const row of view.ratio.rows) for (const input of row.inputs) input.value = "";
+    view.ratio.reveal = false;
+    updateRatioUi(view);
+    if (view.ratio.ui.allInputs[0]) view.ratio.ui.allInputs[0].focus();
   }
 
   // ---------------------------------------------------------------- JSON view
@@ -2093,21 +2629,406 @@
 
   function downloadJson(view) {
     view.savedVersion = view.version;
-    const url = URL.createObjectURL(new Blob([jsonText(view)], { type: "application/json" }));
+    saveBlob(new Blob([jsonText(view)], { type: "application/json" }), downloadName(reportFile(view), ".json"));
+  }
+
+  /** The order file's name (Uniqlo: its raw material file), for the names of the downloads. */
+  function reportFile(view) {
     const files = isObject(view.report.files) ? view.report.files : {};
-    const link = h("a", { href: url, download: downloadName(files.raw_material || view.report.file), hidden: true });
+    return files.raw_material || view.report.file;
+  }
+
+  /** "{stem of the file}_orders{ext}" with only characters Windows accepts in a file name. */
+  function downloadName(file, ext) {
+    let stem = String(file || "").split(/[\\/]/).pop().replace(/\.[^.]*$/, "");
+    stem = stem.replace(/[<>:"|?*\u0000-\u001f\u007f]/g, "_").replace(/[. ]+$/, "").trim().slice(0, 150);
+    if (isHighSurrogate(stem.charCodeAt(stem.length - 1))) stem = stem.slice(0, -1);   // (not half an emoji)
+    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem)) stem = `_${stem}`;
+    return `${stem || "upload"}_orders${ext}`;
+  }
+
+  /** Give ``blob`` to the browser as a download named ``name``. */
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const link = h("a", { href: url, download: name, hidden: true });
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  /** "{stem of the file}_orders.json" with only characters Windows accepts in a file name. */
-  function downloadName(file) {
-    let stem = String(file || "").split(/[\\/]/).pop().replace(/\.[^.]*$/, "");
-    stem = stem.replace(/[<>:"|?*\u0000-\u001f\u007f]/g, "_").replace(/[. ]+$/, "").trim().slice(0, 150);
-    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem)) stem = `_${stem}`;
-    return `${stem || "upload"}_orders.json`;
+  // ---------------------------------------------------------------- Excel download (the lines as an .xlsx file)
+  // "Download Excel" gives the lines the table shows: all of them, not only the rows drawn on screen (the filter
+  // box, the switch and the column filters count; with none, every line), in the table's columns with File no last.
+  // The workbook is written here in the page (an .xlsx file is a zip of XML files): no server call, no library,
+  // some 30 ms for 10,000 lines. A big sheet is made 5,000 rows at a time and packed by the browser's own
+  // CompressionStream as it comes, so the page goes on answering meanwhile (the button shows how far it is). An empty
+  // field stays an empty cell; a text stays a text (size "8", PO "87804"), a quantity a number, a "YYYY-MM-DD" date
+  // an Excel date.
+
+  const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const XLSX_MAX_ROWS = 1048576;               // rows in an Excel sheet, the heading row included
+  const XLSX_MAX_TEXT = 32767;                 // characters in an Excel cell
+  const XLSX_MAX_WIDTH = 60;                   // column width, in characters
+  const XLSX_CHUNK_ROWS = 5000;                // rows made at a time; the page gets a turn in between
+  const XLSX_PACK_FROM = 32 * 1024;            // a part of the file from this size on is deflated, a smaller one stored
+  const EXCEL_BUSY_LINES = 20000;              // from this many lines on the button shows how far the file is
+  const EXCEL_DAY0 = Date.UTC(1899, 11, 30);   // Excel's day 0 (right for every date from 1900-03-01 on)
+  const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const rel = (id, type, target) => `<Relationship Id="${id}" Type="${NS_REL}/${type}" Target="${target}"/>`;
+  const XLSX_TYPES = `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="xml" ContentType="application/xml"/>'
+    + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+    + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+    + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+    + '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+    + "</Types>";
+  const XLSX_RELS = `${XML_HEAD}<Relationships xmlns="${NS_PKG}">${rel("rId1", "officeDocument", "xl/workbook.xml")}</Relationships>`;
+  const XLSX_BOOK_RELS = `${XML_HEAD}<Relationships xmlns="${NS_PKG}">${rel("rId1", "worksheet", "worksheets/sheet1.xml")}`
+    + `${rel("rId2", "styles", "styles.xml")}${rel("rId3", "sharedStrings", "sharedStrings.xml")}</Relationships>`;
+  // cell styles (s=): 0 plain, 1 heading (bold, light fill, line below), 2 number #,##0, 3 date yyyy-mm-dd,
+  // 4 whole number written out (a long number outside Quantity is not shown as 1.23457E+11)
+  const XLSX_STYLES = `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}">`
+    + '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>'
+    + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
+    + '<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts>'
+    + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFEEF2F8"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+    + '<border><left/><right/><top/><bottom style="thin"><color rgb="FFC5CCD9"/></bottom><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const utf8 = new TextEncoder();
+
+  /** Download Excel was pressed (``e``: the click): the lines the table shows, as an Excel file. */
+  async function downloadExcel(view, e) {
+    // a click made while the page was busy with the file before (and handled only after it) makes no other one
+    if (state.view !== view || view.excelBusy || (e && e.timeStamp < (view.excelDone || 0))) return;
+    if (view.ui.filter.value.trim() !== view.query) applyFilterBox(view);   // a text typed just before counts
+    const indexes = view.matches;                // null: every line
+    const count = indexes ? indexes.length : view.orders.length;
+    if (!count) return;
+    const ui = view.ui;
+    const big = count >= EXCEL_BUSY_LINES;
+    view.excelBusy = true;                       // (the button is not disabled meanwhile: it would lose the focus)
+    ui.excelStatus.textContent = "";
+    if (big) {                                   // the button says how far the file is, at its own width
+      ui.excel.style.minWidth = `${ui.excel.offsetWidth}px`;
+      ui.excel.setAttribute("aria-busy", "true");
+      ui.excelLabel.textContent = "Preparing… 0%";
+    }
+    try {
+      // the lines are read at once, as they are at the click; making the file of them takes a moment more
+      const blob = await xlsxBlob(linesSheet(view, indexes),
+        big ? (done) => { ui.excelLabel.textContent = `Preparing… ${Math.floor(done * 100)}%`; } : null);
+      saveBlob(blob, downloadName(reportFile(view), ".xlsx"));
+    } catch (err) {
+      ui.excelStatus.textContent = `The Excel file could not be made: ${(err && err.message) || err}`;
+    } finally {
+      view.excelBusy = false;
+      view.excelDone = performance.now();
+      if (big) {
+        ui.excel.style.minWidth = "";
+        ui.excel.removeAttribute("aria-busy");
+        ui.excelLabel.textContent = "Download Excel";
+      }
+    }
+  }
+
+  /** The Download Excel button: off when the filters show no line; its tooltip says which lines it gives. */
+  function updateExcelUi(view) {
+    const { excel, excelStatus } = view.ui;
+    if (!excel) return;
+    const total = view.matches ? view.matches.length : view.orders.length;
+    excel.disabled = total === 0;
+    excel.title = !total ? "No line to download: the filters show none"
+      : view.matches ? `Download the ${plural(total, "line", "lines")} that the filters show (of ${nf.format(view.orders.length)}) as an Excel file`
+        : `Download the ${plural(total, "order line", "order lines")} as an Excel file`;
+    excelStatus.textContent = "";                // an error of an earlier press was about other lines
+  }
+
+  /** The sheet of the lines ``indexes`` (null: every line), in the table's columns and File no. Each field is
+      taken as the JSON has it (empty: null or ""), only Source as the table writes it ("Store IS"). The values are
+      copied at once: what changes while the file is made (file numbers, a filter) does not get into it. */
+  function linesSheet(view, indexes) {
+    const cols = [...view.cols, FILE_COL];
+    const columns = cols.map((col) => ({ label: col.label, kind: col.num ? "num" : /_date$/.test(col.key) ? "date" : "text" }));
+    const count = indexes ? indexes.length : view.orders.length;
+    const rows = new Array(count);
+    for (let r = 0; r < count; r += 1) {
+      const i = indexes ? indexes[r] : r;
+      const order = isObject(view.orders[i]) ? view.orders[i] : {};
+      rows[r] = cols.map((col) => {
+        if (col.file) return view.fileNo[i];
+        const v = order[col.key];
+        return col.display && v != null && v !== "" ? col.display(v) : v;
+      });
+    }
+    return { name: "Order lines", columns, rows };
+  }
+
+  /** An Excel workbook (.xlsx) of one sheet: the heading row (bold, frozen, with Excel's filter buttons), then
+      ``rows`` (arrays of values, one per column). A text goes into the shared strings; a number stays a number
+      (#,##0 in a "num" column); a real "YYYY-MM-DD" date in a "date" column becomes an Excel date; null, undefined
+      and "" leave the cell empty. Each column is as wide as its longest value. A big sheet is made a part at a time,
+      with a turn for the page in between; ``progress`` (if given) then hears how far it is (0 to 1). */
+  async function xlsxBlob({ name, columns, rows }, progress) {
+    if (rows.length >= XLSX_MAX_ROWS) {
+      throw new Error(`${plural(rows.length, "line", "lines")} do not fit in one Excel sheet (at most ${nf.format(XLSX_MAX_ROWS - 1)}).`);
+    }
+    const letters = columns.map((_, c) => columnLetters(c));
+    const range = `A1:${letters[letters.length - 1]}${rows.length + 1}`;
+    // the column widths come first in the sheet, before the rows: one quick look at every value
+    const widths = columns.map((col) => col.label.length + 5);   // a bold heading and its filter button
+    for (const values of rows) {
+      for (let c = 0; c < columns.length; c += 1) {
+        const width = shownLength(values[c], columns[c].kind) + 2;
+        if (width > widths[c]) widths[c] = width;
+      }
+    }
+    const strings = new Map();                   // the shared strings: text -> its number
+    let textCells = 0;
+    const text = (s) => {
+      textCells += 1;
+      let n = strings.get(s);
+      if (n === undefined) { n = strings.size; strings.set(s, n); }
+      return n;
+    };
+    const days = new Map();                      // date text -> its Excel day number (null: not a date Excel has)
+    const sheet = zipPart("xl/worksheets/sheet1.xml");
+    await sheet.add(`${XML_HEAD}<worksheet xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><dimension ref="${range}"/>`
+      + '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+      + '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>'
+      + `<cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${Math.min(w, XLSX_MAX_WIDTH)}" customWidth="1"/>`).join("")}</cols>`
+      + `<sheetData><row r="1">${columns.map((col, c) => `<c r="${letters[c]}1" s="1" t="s"><v>${text(col.label)}</v></c>`).join("")}</row>`);
+    for (let start = 0; start < rows.length; start += XLSX_CHUNK_ROWS) {
+      if (start) {                               // a big sheet: the page draws and answers before the next part
+        if (progress) progress(start / rows.length);
+        await nextTurn();
+      }
+      const end = Math.min(rows.length, start + XLSX_CHUNK_ROWS);
+      let xml = "";
+      for (let r = start; r < end; r += 1) {
+        const n = r + 2;
+        const values = rows[r];
+        xml += `<row r="${n}">`;
+        for (let c = 0; c < columns.length; c += 1) {
+          const v = values[c];
+          if (v == null || v === "") continue;   // an empty field: no cell
+          const ref = letters[c] + n;
+          if (typeof v === "number" && Number.isFinite(v)) {
+            const style = !Number.isInteger(v) ? "" : columns[c].kind === "num" ? ' s="2"' : ' s="4"';
+            xml += `<c r="${ref}"${style}><v>${v}</v></c>`;
+          } else if (typeof v === "boolean") {
+            xml += `<c r="${ref}" t="b"><v>${v ? 1 : 0}</v></c>`;
+          } else {
+            const s = typeof v === "object" ? JSON.stringify(v) : String(v);
+            const day = columns[c].kind === "date" ? excelDay(s, days) : null;
+            xml += day !== null ? `<c r="${ref}" s="3"><v>${day}</v></c>` : `<c r="${ref}" t="s"><v>${text(cellString(s))}</v></c>`;
+          }
+        }
+        xml += "</row>";
+      }
+      await sheet.add(xml);
+    }
+    await sheet.add(`</sheetData><autoFilter ref="${range}"/>`
+      + `<ignoredErrors><ignoredError sqref="${range}" numberStoredAsText="1"/></ignoredErrors></worksheet>`);
+    const sst = zipPart("xl/sharedStrings.xml");
+    let items = `${XML_HEAD}<sst xmlns="${NS_MAIN}" count="${textCells}" uniqueCount="${strings.size}">`;
+    let k = 0;
+    for (const s of strings.keys()) {
+      items += `<si><t${/^\s|\s$/.test(s) ? ' xml:space="preserve"' : ""}>${xmlText(s)}</t></si>`;
+      if ((k += 1) % XLSX_CHUNK_ROWS === 0) { await sst.add(items); items = ""; }
+    }
+    await sst.add(`${items}</sst>`);
+    const book = `${XML_HEAD}<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><bookViews><workbookView/></bookViews>`
+      + `<sheets><sheet name="${xmlText(name)}" sheetId="1" r:id="rId1"/></sheets><definedNames>`
+      + `<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">`
+      + `${xmlText(`'${name.replace(/'/g, "''")}'!$A$1:$${letters[letters.length - 1]}$${rows.length + 1}`)}</definedName>`
+      + "</definedNames></workbook>";
+    return zipBlob(await Promise.all([
+      onePart("[Content_Types].xml", XLSX_TYPES), onePart("_rels/.rels", XLSX_RELS), onePart("xl/workbook.xml", book),
+      onePart("xl/_rels/workbook.xml.rels", XLSX_BOOK_RELS), onePart("xl/styles.xml", XLSX_STYLES),
+      sst.done(), sheet.done(),
+    ]), XLSX_TYPE);
+  }
+
+  /** "A" for column 0, … "Z", "AA", "AB"… */
+  function columnLetters(c) {
+    let s = "";
+    for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+    return s;
+  }
+
+  /** How many characters a value takes in its cell, for the width of its column. */
+  function shownLength(v, kind) {
+    if (v == null || v === "") return 0;
+    if (typeof v === "boolean") return 5;
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      return Math.min(typeof v === "object" ? JSON.stringify(v).length : String(v).length, XLSX_MAX_TEXT);
+    }
+    if (kind !== "num" || !Number.isInteger(v)) return String(v).length;
+    if (Math.abs(v) >= 1e21) return nf.format(v).length;     // (String() would write 1e+21)
+    const digits = String(Math.abs(v)).length;                // #,##0: a comma between every 3 digits
+    return digits + Math.floor((digits - 1) / 3) + (v < 0 ? 1 : 0);
+  }
+
+  const isHighSurrogate = (code) => (code & 0xFC00) === 0xD800;   // the first half of a character such as an emoji
+
+  /** A text as a cell holds it: at most 32,767 characters, cut before (not inside) a character such as an emoji. A
+      lone half of such a character (broken text) becomes U+FFFD here, as UTF-8 would make it anyway, so that two
+      such texts that end up the same share one shared string. */
+  function cellString(s) {
+    const t = typeof s.toWellFormed === "function" ? s.toWellFormed() : s;
+    return t.length <= XLSX_MAX_TEXT ? t
+      : t.slice(0, isHighSurrogate(t.charCodeAt(XLSX_MAX_TEXT - 1)) ? XLSX_MAX_TEXT - 1 : XLSX_MAX_TEXT);
+  }
+
+  /** Excel's day number of a real "YYYY-MM-DD" date from 1900-03-01 on, else null (remembered in ``memo``). */
+  function excelDay(s, memo) {
+    let day = memo.get(s);
+    if (day === undefined) {
+      const ms = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(s) : NaN;
+      // (the check against the text again: a date such as 2027-02-30 is not taken as 2027-03-02)
+      day = Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s ? (ms - EXCEL_DAY0) / DAY_MS : null;
+      if (day !== null && day < 61) day = null;
+      memo.set(s, day);
+    }
+    return day;
+  }
+
+  const XML_ESCAPES = { __proto__: null, "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+
+  /** A text for the XML of the file. & < > " are escaped for XML. A character XML cannot hold (a control
+      character, U+FFFE, U+FFFF), and CR (which XML would read as a line feed), is written as Excel itself writes it:
+      _x000D_. A text that looks like such an escape (_x0041_) stays as it is (its _ is written _x005F_). */
+  const xmlText = (s) => s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, "_x005F_")
+    .replace(/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/g, (ch) => `_x${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}_`)
+    .replace(/[&<>"]/g, (ch) => XML_ESCAPES[ch]);
+
+  /** Give the page a turn (to draw, and to answer the user) before going on. */
+  const nextTurn = () => (typeof scheduler === "object" && scheduler && typeof scheduler.yield === "function"
+    ? scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
+
+  let canDeflate = typeof CompressionStream === "function";   // false once "deflate-raw" was refused (older browser)
+
+  /** A part of the zip file, given a piece of text at a time (written as UTF-8). Its CRC-32 and size are kept as
+      it grows. From XLSX_PACK_FROM bytes on, the browser deflates it (CompressionStream) as the pieces come; a smaller
+      part, or any part where the browser cannot, is stored as it is. done() gives the finished part to zipBlob. */
+  function zipPart(path) {
+    let pieces = [];                             // the bytes so far, while the part is not being deflated
+    let size = 0;
+    let crc = 0;
+    let writer = null;                           // the deflate stream, once the part is big enough
+    let packed = null;                           // what comes out of it
+    return {
+      async add(content) {
+        const bytes = utf8.encode(content);
+        size += bytes.length;
+        crc = crc32(bytes, crc);
+        if (writer) {
+          await writer.write(bytes);
+          return;
+        }
+        pieces.push(bytes);
+        if (size < XLSX_PACK_FROM || !canDeflate) return;
+        let stream;
+        try {
+          stream = new CompressionStream("deflate-raw");
+        } catch (e) {
+          canDeflate = false;
+          return;
+        }
+        writer = stream.writable.getWriter();
+        packed = new Response(stream.readable).arrayBuffer();
+        packed.catch(() => {});                  // (a failure is reported by done(), not as an unhandled rejection)
+        const kept = pieces;
+        pieces = null;
+        for (const piece of kept) await writer.write(piece);
+      },
+      async done() {
+        if (writer) {
+          await writer.close();
+          pieces = [new Uint8Array(await packed)];
+        }
+        return { path, crc, size, method: writer ? 8 : 0, body: pieces };
+      },
+    };
+  }
+
+  /** A small part of the zip file, of one text. */
+  async function onePart(path, content) {
+    const part = zipPart(path);
+    await part.add(content);
+    return part.done();
+  }
+
+  /** The zip file of ``parts`` (zipPart().done() results, in this order). */
+  function zipBlob(parts, type) {
+    const now = new Date();
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const date = (Math.max(0, now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    const out = [];
+    const central = [];
+    let offset = 0;
+    for (const part of parts) {
+      const path = utf8.encode(part.path);
+      const packedSize = part.body.reduce((n, bytes) => n + bytes.length, 0);
+      const local = new DataView(new ArrayBuffer(30));
+      const dir = new DataView(new ArrayBuffer(46));
+      // the fields that the local header (from byte 4) and the central directory entry (from byte 6) share:
+      // version needed 2.0, flags 0, method, time, date, CRC-32, packed size, size, path length
+      for (const [v, at] of [[local, 4], [dir, 6]]) {
+        v.setUint16(at, 20, true);
+        v.setUint16(at + 4, part.method, true);
+        v.setUint16(at + 6, time, true);
+        v.setUint16(at + 8, date, true);
+        v.setUint32(at + 10, part.crc, true);
+        v.setUint32(at + 14, packedSize, true);
+        v.setUint32(at + 18, part.size, true);
+        v.setUint16(at + 22, path.length, true);
+      }
+      local.setUint32(0, 0x04034b50, true);
+      dir.setUint32(0, 0x02014b50, true);
+      dir.setUint16(4, 20, true);                // made by: version 2.0
+      dir.setUint32(42, offset, true);           // where its local header starts
+      out.push(local, path, ...part.body);
+      central.push(dir, path);
+      offset += 30 + path.length + packedSize;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, parts.length, true);
+    end.setUint16(10, parts.length, true);
+    end.setUint32(12, central.reduce((n, piece) => n + piece.byteLength, 0), true);
+    end.setUint32(16, offset, true);
+    return new Blob([...out, ...central, end], { type });
+  }
+
+  let crcTable = null;
+
+  /** The CRC-32 (the zip checksum) of ``bytes``, going on from ``crc``: the CRC-32 of the bytes before them (0: none). */
+  function crc32(bytes, crc = 0) {
+    if (!crcTable) {
+      crcTable = new Int32Array(256);
+      for (let n = 0; n < 256; n += 1) {
+        let c = n;
+        for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[n] = c;
+      }
+    }
+    let c = crc ^ -1;
+    for (let i = 0; i < bytes.length; i += 1) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ -1) >>> 0;
   }
 
   // ---------------------------------------------------------------- start

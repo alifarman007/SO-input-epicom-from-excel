@@ -1,7 +1,8 @@
-"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2]) -> report."""
+"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio]) -> report."""
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import dunnes_so
+import quince_so
 import so_builder
 import uniqlo_so
 import walmart_so
@@ -33,11 +35,15 @@ class Customer:
     extra_fields: tuple[str, ...]   # order-line fields besides style, colour, size, delivery_date, quantity
     tool: str
     file2: str | None = None        # the second file, for a customer that sends two (field 'file2')
+    # a customer whose file has no sizes (Quince): the sizes of the size ratio (% per size) the page asks for,
+    # sent in the field 'size_ratio'; () for every other customer
+    ratio_sizes: tuple[str, ...] = ()
 
     def info(self) -> dict[str, Any]:
         """The entry in GET /api/customers."""
         return {"id": self.id, "name": self.name, "file": self.file, "file2": self.file2,
-                "extensions": list(self.extensions), "extra_fields": list(self.extra_fields)}
+                "extensions": list(self.extensions), "extra_fields": list(self.extra_fields),
+                "ratio_sizes": list(self.ratio_sizes) or None}
 
 
 CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
@@ -53,9 +59,13 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
              "a Uniqlo Raw Material / Finished Goods Order List", (".xlsx", ".xlsm", ".xls"),
              frozenset({"xlsx", "xls"}), ("order_plan_number",), f"uniqlo-so {uniqlo_so.__version__}",
              file2="Finished Goods Order List (sheet 'ExcelOut(PO)')"),
+    Customer("quince", "Quince", "Forecast file (sheet 'Detail')", "a Quince forecast file", (".xlsx", ".xlsm", ".xls"),
+             frozenset({"xlsx", "xls"}), (), f"quince-so {quince_so.__version__}", ratio_sizes=quince_so.DEFAULT_SIZES),
 )}
 READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
+RATIO_HINT = ('Send the size ratio as JSON in the field size_ratio: {"*": {"XS": 10, "S": 30, "M": 40, "L": 20}} '
+              '(percent per size, adding up to 100; "*" = every style, or name a style: {"W-LKT-54": {...}}).')
 MASTER_HINT = ("The Amazon master data on the server must be fixed: put the ASIN master file in the master "
                "data folder (SO_PORTAL_AMAZON_MASTER), then try again.")
 
@@ -114,6 +124,30 @@ def one_file_only(customer: Customer, file_name: str) -> PortalError:
     return PortalError("BAD_REQUEST", f"{customer.name} sends one file, but a second file ('{file_name}') was sent "
                                       "in the field 'file2'.", 400,
                        "Send only the order file, in the field 'file'. 'file2' is for Uniqlo's second file.")
+
+
+def parse_size_ratio(customer: Customer, value: str | None) -> dict[str, Any] | None:
+    """The size ratio sent in the field 'size_ratio' (JSON), checked; None when none was sent.
+
+    Only for a customer whose file has no sizes (Quince); BAD_REQUEST for any other customer, for text
+    that is not JSON, and for a ratio quince_so cannot use (not a percentage, not 100% in all, ...).
+    """
+    if value is None or not value.strip():
+        return None
+    if not customer.ratio_sizes:
+        raise PortalError("BAD_REQUEST", f"{customer.name} files have sizes, so the field 'size_ratio' is not used for "
+                                         f"them; it is for Quince only.", 400, "Send the order file without size_ratio.")
+    try:
+        ratio = json.loads(value, object_pairs_hook=quince_so.unique_keys)   # a key twice: SizeRatioError
+        quince_so.parse_ratios(ratio)
+    except quince_so.SizeRatioError as exc:
+        raise PortalError("BAD_REQUEST", f"size_ratio: {exc}", 400, RATIO_HINT) from exc
+    except RecursionError as exc:          # (not a ValueError) nesting deeper than the json module reads
+        raise PortalError("BAD_REQUEST", "The field 'size_ratio' is not valid JSON (nested too deep).", 400,
+                          RATIO_HINT) from exc
+    except ValueError as exc:
+        raise PortalError("BAD_REQUEST", f"The field 'size_ratio' is not valid JSON ({exc}).", 400, RATIO_HINT) from exc
+    return ratio
 
 
 def _both_hint(customer: Customer) -> str:
@@ -228,10 +262,11 @@ class Registry:
         return entries
 
     def run(self, customer_id: str, data: bytes, name: str, data2: bytes | None = None,
-            name2: str | None = None) -> dict[str, Any]:
+            name2: str | None = None, size_ratio: dict[str, Any] | None = None) -> dict[str, Any]:
         """The extractor's report (unchanged). Blocking: call it in a worker thread.
 
-        ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo).
+        ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo). ``size_ratio``: the size
+        ratio of a customer whose file has no sizes (Quince; see parse_size_ratio).
         InputFileError -> INVALID_FILE, MasterDataError -> MASTER_DATA_ERROR; any other exception is
         raised as is (the caller turns it into INTERNAL_ERROR).
         """
@@ -248,12 +283,17 @@ class Registry:
                 # the two files may come in either order: uniqlo_so tells them apart by their sheets
                 return uniqlo_so.extract_orders(data, data2 if data2 is not None else b"",
                                                 raw_material_name=name, finished_goods_name=name2)
+            if customer_id == "quince":
+                return quince_so.extract_orders(data, name=name, size_ratios=size_ratio)
             return walmart_so.extract_orders(data, name=name)
+        except quince_so.SizeRatioError as exc:     # (checked before, in parse_size_ratio)
+            raise PortalError("BAD_REQUEST", f"size_ratio: {exc}", 400, RATIO_HINT, customer=customer_id,
+                              file=shown) from exc
         except so_builder.MasterDataError as exc:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
                               file=name) from exc
         except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
-                uniqlo_so.UniqloError) as exc:
+                uniqlo_so.UniqloError, quince_so.QuinceError) as exc:
             hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
                     f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
             raise PortalError("INVALID_FILE", str(exc), 422, hint, customer=customer_id, file=shown) from exc

@@ -109,7 +109,7 @@ def test_file_numbers_for_a_customer(files_client, service):
     assert sent["headers"]["authorization"] == AUTH
 
 
-@pytest.mark.parametrize("customer", ["amazon", "dunnes", "walmart", "uniqlo"])
+@pytest.mark.parametrize("customer", ["amazon", "dunnes", "walmart", "uniqlo", "quince"])
 def test_each_customer_asks_for_its_buyer(files_client, service, customer):
     response = file_numbers(files_client, customer=customer.upper())
     assert response.status_code == 200, response.text
@@ -181,7 +181,7 @@ def test_customer_or_buyer_needed(files_client, service, params):
 
 def test_unknown_customer(files_client, service):
     body = error_of(file_numbers(files_client, customer="Tesco"), 400, "INVALID_CUSTOMER")
-    assert body["error"]["message"] == "Unknown customer 'Tesco'. Use one of: amazon, dunnes, walmart, uniqlo."
+    assert body["error"]["message"] == "Unknown customer 'Tesco'. Use one of: amazon, dunnes, walmart, uniqlo, quince."
     assert "buyer" in body["error"]["hint"]
     assert not service.requests
 

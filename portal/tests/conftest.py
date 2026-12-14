@@ -28,6 +28,7 @@ WALMART_2517 = ROOT / "walmart" / "input" / "FL 2517 - WA CARGO SKIRT - EPIC DES
 WALMART_LOCK = WALMART_3250.with_name("~$" + WALMART_3250.name)
 UNIQLO_RM = ROOT / "uniqlo" / "data" / "input" / "RawMaterialOrderListReport - 2026-12-10T132345.195 1.xlsx"
 UNIQLO_FG = ROOT / "uniqlo" / "data" / "input" / "FinishedGoodsOrderList (97) 1.xls"     # a real BIFF .xls
+QUINCE_FILE = ROOT / "quince" / "data" / "input" / "F1-- Forecast Epic 1202.xlsx"
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
@@ -93,6 +94,22 @@ def uniqlo_fg() -> bytes:
                                       ["P6027-000001-001", "New", 101, DAY, "69", "NAVY", "003", "S", "60337N001A", 12.0],
                                       ["P6027-000001-001", "New", 101, DAY, "69", "NAVY", "004", "M", "60337N001A", 18.0]],
                      "ExcelOut(DO)": [["DO Info"]]})
+
+
+QUINCE_HEADER = ["Fabric Description", "Division", "Department", "Subdepartment", "Style", "Product Name",
+                 "Product Color", "UOM", "Yield", "Attribute", "Apr 27 (Units)", "May 27 (Units)"]
+QUINCE_ROWS = [["Jersey", "Womens", "Active", "Tops", "ST100", "Tee", "Navy", "Yards", 1.35, "Open POs", 5, 10],
+               ["Jersey", "Womens", "Active", "Tops", "ST100", "Tee", "Navy", "Yards", 1.35, "Req Receipts", 50, 90],
+               ["Twill", "Womens", "Bottoms", "Pants", "ST200", "Pant", "Black", "Yards", 1.6, "Open POs", None, 0],
+               ["Twill", "Womens", "Bottoms", "Pants", "ST200", "Pant", "Black", "Yards", 1.6, "Req Receipts", 3, 7]]
+
+
+def quince_forecast(rows: list[list[Any]] | None = None, export_date: Any = "1/12/2026") -> bytes:
+    """A small Quince forecast export (sheet 'Detail', no sizes; Export Date 1/12/2026 = 1 Dec 2026): in
+    'May 27 (Units)', ST100 Navy 100 units (Open POs 10 + Req Receipts 90) and ST200 Black 7."""
+    rows = rows if rows is not None else QUINCE_ROWS
+    return workbook({"Detail": [["DETAIL DATA"], ["Company", "Detail Export"], ["Export Date", export_date], [],
+                                ["Metric", "Production XF Units & Required Material Qty"], [], QUINCE_HEADER, *rows]})
 
 
 def upload2(client: TestClient, first: tuple[str, bytes | Path], second: tuple[str, bytes | Path] | None,
