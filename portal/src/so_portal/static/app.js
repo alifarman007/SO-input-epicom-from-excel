@@ -1,6 +1,7 @@
 /* SO Portal page: upload a customer order Excel file, show the order lines, assign each line to one of
    the buyer's file numbers, and give the JSON (with file_no on every line). Walmart only: its file has
-   in-store dates; a pop-up on Assign asks for the days gap that gives the delivery dates.
+   in-store dates; "Calculate delivery date" (or Assign, for lines still without one) opens a pop-up that asks for
+   the days gap that gives the delivery dates.
    Every column of the order lines has a filter (Excel's way: type to search its values, tick the ones to show).
    Quince only: its file has no sizes; a card asks for each style's size ratio (%), and Calculate reads the file again
    with it (the server splits the units into sizes).
@@ -1478,6 +1479,9 @@
       "aria-valuemin": "0", "aria-valuemax": "100" }, ui.barFill);
     ui.progress = h("p", { className: "assign-progress-text" });
     ui.selection = h("p", { className: "assign-selection" });
+    // Walmart: work out the delivery dates of the selected lines first; Assign then keeps them
+    ui.dates = view.daysGap ? h("button", { type: "button", className: "btn", disabled: true,
+      onclick: () => { if (view.selectedCount) askDaysGap(view, null); } }, "Calculate delivery date") : null;
     ui.assign = h("button", { type: "button", className: "btn btn-primary", disabled: true,
       onclick: () => startAssign(view) }, "Assign");
     ui.remove = h("button", { type: "button", className: "btn", disabled: true,
@@ -1496,7 +1500,7 @@
           ui.buyer, ui.reload)),
       h("div", { className: "assign-progress" }, ui.bar, ui.progress),
       h("div", { className: "assign-row" }, ui.selection,
-        h("div", { className: "assign-actions" }, picker(view), ui.assign, ui.remove, ui.clear)),
+        h("div", { className: "assign-actions" }, ui.dates, picker(view), ui.assign, ui.remove, ui.clear)),
       ui.status, ui.used);
   }
 
@@ -1791,15 +1795,18 @@
     const n = view.selectedCount;
     let units = 0;
     let withFile = 0;
+    let noDate = 0;
     if (n) {
       for (let i = 0; i < view.selected.length; i += 1) {
         if (!view.selected[i]) continue;
         units += quantityOf(view.orders[i]);
         if (view.fileNo[i]) withFile += 1;
+        if (view.daysGap && !deliveryOf(view, i)) noDate += 1;
       }
       const hidden = n - inView;
       ui.selection.replaceChildren(h("strong", {}, `${plural(n, "line", "lines")} selected`), ` · ${plural(units, "unit", "units")}`,
         withFile ? ` · ${nf.format(withFile)} already with a file number` : "",
+        noDate ? ` · ${nf.format(noDate)} without a delivery date` : "",
         hidden > 0 ? h("span", { className: "assign-hidden" }, ` · ${nf.format(hidden)} not shown by the filter`) : "");
     } else {
       ui.selection.textContent = "Select lines in the table: click a line, Shift+click for a range, or the box in the header for all lines shown.";
@@ -1810,24 +1817,35 @@
       : `Give the ${plural(n, "selected line", "selected lines")} the file number ${view.picked}`;
     ui.remove.disabled = !withFile;
     ui.clear.disabled = !n;
+    if (ui.dates) {
+      ui.dates.disabled = !n;
+      ui.dates.title = n ? `Work out the delivery dates of the ${plural(n, "selected line", "selected lines")}`
+        + " (in-store date minus the days gap)" : "Select lines in the table first";
+    }
   }
 
   // ---- assigning
 
-  /** Assign was pressed. Walmart: the pop-up asks for the days gap first. */
+  /** Assign was pressed. Walmart: when a selected line has no delivery date yet (Calculate delivery date was not
+      used for it), the pop-up asks for the days gap first; lines that have one keep it. */
   function startAssign(view) {
     if (!view.picked || !view.selectedCount) return;
-    if (view.daysGap) askDaysGap(view, view.picked);
-    else assignSelected(view, view.picked);
+    if (view.daysGap && selectedIndexes(view).some((i) => !deliveryOf(view, i) && isIsoDate(inStoreOf(view, i)))) {
+      askDaysGap(view, view.picked);
+    } else {
+      assignSelected(view, view.picked);
+    }
   }
 
   /** Give the selected lines this file number (null: remove their file number). One step can be undone.
-      Walmart: ``dates`` (in-store date -> delivery date) sets their delivery dates too. */
+      Walmart: ``dates`` (in-store date -> delivery date) gives the lines without a delivery date one; a delivery
+      date already there (Calculate delivery date) is kept, also when the file number is removed. */
   function assignSelected(view, fileNo, dates) {
     const indexes = selectedIndexes(view);
     if (!indexes.length || (fileNo !== null && !fileNo)) return;
     const before = indexes.map((i) => view.fileNo[i]);
     const datesBefore = view.daysGap ? indexes.map((i) => deliveryOf(view, i)) : null;
+    const given = new Set();
     let moved = 0;
     let removed = 0;
     let units = 0;
@@ -1838,22 +1856,50 @@
       if (old && !fileNo) removed += 1;
       units += quantityOf(view.orders[i]);
       view.fileNo[i] = fileNo;
-      if (view.daysGap) {
-        setDelivery(view, i, (dates && isObject(view.orders[i]) && dates.get(view.orders[i].in_store_date)) || null);
-        if (fileNo && !deliveryOf(view, i)) undated += 1;
+      if (view.daysGap && fileNo) {
+        const date = dates && !deliveryOf(view, i) ? dates.get(inStoreOf(view, i)) : null;
+        if (date) { setDelivery(view, i, date); given.add(date); }
+        if (!deliveryOf(view, i)) undated += 1;
       }
     }
     view.undo = { indexes, before, datesBefore };
     setSelection(view, indexes, false);
     view.anchor = -1;
-    const given = [...new Set(dates ? dates.values() : [])].sort();
+    const dateList = [...given].sort();
     const message = fileNo
       ? `${fileNo} given to ${plural(indexes.length, "line", "lines")} (${plural(units, "unit", "units")})`
         + `${moved ? `; ${nf.format(moved)} of them had another file number` : ""}`
-        + `${given.length ? `; delivery ${given.length === 1 ? "date" : "dates"} ${given.join(", ")}` : ""}`
+        + `${dateList.length ? `; delivery ${dateList.length === 1 ? "date" : "dates"} ${dateList.join(", ")}` : ""}`
         + `${undated ? `; no delivery date for ${plural(undated, "line", "lines")} without an in-store date` : ""}.`
-      : `File number${view.daysGap ? " and delivery date" : ""} removed from ${plural(removed, "line", "lines")}.`;
+      : `File number removed from ${plural(removed, "line", "lines")}.`;
     changedFileNumbers(view, message, true);
+  }
+
+  /** Walmart, Calculate delivery date: give the selected lines the delivery dates of the pop-up (in-store date ->
+      delivery date), whether they have a file number or not. The lines stay selected, ready for Assign. */
+  function setDeliveryDates(view, dates) {
+    const indexes = selectedIndexes(view);
+    if (!indexes.length) return;
+    const before = indexes.map((i) => view.fileNo[i]);
+    const datesBefore = indexes.map((i) => deliveryOf(view, i));
+    const given = new Set();
+    let dated = 0;
+    for (const i of indexes) {
+      const date = dates.get(inStoreOf(view, i));
+      if (!date) continue;
+      setDelivery(view, i, date);
+      given.add(date);
+      dated += 1;
+    }
+    if (dated) view.undo = { indexes, before, datesBefore };
+    const dateList = [...given].sort();
+    const undated = indexes.length - dated;
+    const message = (dated
+      ? `Delivery ${dateList.length === 1 ? "date" : "dates"} ${dateList.join(", ")} set for ${plural(dated, "line", "lines")}`
+      : "No delivery date set")
+      + `${undated ? `; ${plural(undated, "line has", "lines have")} no in-store date` : ""}.`
+      + `${dated ? " Now choose a file number and Assign." : ""}`;
+    changedFileNumbers(view, message, dated > 0);
   }
 
   function undoLast(view) {
@@ -1872,6 +1918,7 @@
   // Walmart: the delivery date of a line (null = not set yet)
   const deliveryOf = (view, i) => (isObject(view.orders[i]) ? view.orders[i].delivery_date : null);
   const setDelivery = (view, i, date) => { if (isObject(view.orders[i])) view.orders[i].delivery_date = date; };
+  const inStoreOf = (view, i) => (isObject(view.orders[i]) ? view.orders[i].in_store_date : null);
 
   /** After a change of the file numbers: counts, rows on screen, JSON, status line. */
   function changedFileNumbers(view, message, canUndo) {
@@ -1961,24 +2008,36 @@
   // ---------------------------------------------------------------- Walmart: the days gap pop-up
 
   /** Ask how many days before the in-store date the goods are delivered, one row per in-store date of the
-      selected lines: in store (read only) | days gap | delivery date. OK assigns; Cancel and Escape change nothing. */
+      selected lines: in store (read only) | days gap | delivery date. Cancel and Escape change nothing.
+      ``fileNo`` null (Calculate delivery date): every selected line, OK sets the delivery dates only.
+      With a file number (Assign): only the lines without a delivery date yet, OK assigns. */
   function askDaysGap(view, fileNo) {
     const gaps = new Map();       // in-store date -> the days gap its lines have now (null: none, or not all the same)
     let undated = 0;
+    let kept = 0;
     for (const i of selectedIndexes(view)) {
-      const inStore = isObject(view.orders[i]) ? view.orders[i].in_store_date : null;
+      const inStore = inStoreOf(view, i);
       if (!isIsoDate(inStore)) { undated += 1; continue; }
       const delivery = deliveryOf(view, i);
+      if (fileNo && delivery) { kept += 1; continue; }        // Assign keeps a delivery date already there
       const gap = delivery ? daysBetween(delivery, inStore) : null;
       gaps.set(inStore, gaps.has(inStore) && gaps.get(inStore) !== gap ? null : gap);
     }
     const rows = [...gaps.keys()].sort().map((inStore) => gapRow(inStore, gaps.get(inStore) ?? view.daysGap));
-    if (!rows.length) { assignSelected(view, fileNo, new Map()); return; }   // no in-store date to count from
+    if (!rows.length) {                                       // no in-store date to count from
+      if (fileNo) assignSelected(view, fileNo, new Map());
+      else view.ui.status.textContent = "The selected lines have no in-store date, so no delivery date.";
+      return;
+    }
 
+    const title = fileNo ? `Assign ${fileNo} to ${plural(view.selectedCount, "line", "lines")}`
+      : `Delivery dates of ${plural(view.selectedCount, "line", "lines")}`;
     const dialog = h("dialog", { className: "gap-dialog", "aria-labelledby": "gap-title" },
       h("form", { method: "dialog" },
-        h("h2", { id: "gap-title" }, `Assign ${fileNo} to ${plural(view.selectedCount, "line", "lines")}`),
+        h("h2", { id: "gap-title" }, title),
         h("p", { className: "gap-note" }, "Delivery date = in-store date minus the days gap."),
+        kept ? h("p", { className: "gap-note" },
+          `${plural(kept, "selected line already has", "selected lines already have")} a delivery date and keep it.`) : null,
         h("div", { className: "gap-rows" }, h("table", { className: "gap-table" },
           h("thead", {}, h("tr", {}, ["In store", "Days gap", "Delivery date"].map((t) => h("th", { scope: "col" }, t)))),
           h("tbody", {}, rows.map((row) => row.el)))),
@@ -1992,7 +2051,9 @@
     dialog.addEventListener("close", () => {
       dialog.remove();
       if (dialog.returnValue !== "ok" || state.view !== view) return;
-      assignSelected(view, fileNo, new Map(rows.map((row) => [row.inStore, row.delivery])));
+      const dates = new Map(rows.map((row) => [row.inStore, row.delivery]));
+      if (fileNo) assignSelected(view, fileNo, dates);
+      else setDeliveryDates(view, dates);
     });
     document.body.append(dialog);
     dialog.showModal();
@@ -2561,11 +2622,13 @@
     const text = jsonText(view);
     view.size.textContent = fmtBytes(new Blob([text]).size);
     const missing = view.orders.length - view.assigned;
-    const what = view.daysGap ? 'no file number and no delivery date yet ("file_no" and "delivery_date": null)'
-      : 'no file number yet ("file_no": null)';
-    view.jsonNote.textContent = missing
-      ? `${plural(missing, "line has", "lines have")} ${what}. Assign them in the Order lines tab.` : "";
-    view.jsonNote.hidden = !missing;
+    let noDate = 0;
+    if (view.daysGap) view.orders.forEach((_, i) => { if (!deliveryOf(view, i)) noDate += 1; });
+    view.jsonNote.textContent = [
+      missing ? `${plural(missing, "line has", "lines have")} no file number yet ("file_no": null).` : "",
+      noDate ? `${plural(noDate, "line has", "lines have")} no delivery date yet ("delivery_date": null).` : "",
+      missing || noDate ? "Assign them in the Order lines tab." : ""].filter(Boolean).join(" ");
+    view.jsonNote.hidden = !(missing || noDate);
     const colour = text.length < COLOUR_LIMIT;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i += JSON_CHUNK_LINES) {
