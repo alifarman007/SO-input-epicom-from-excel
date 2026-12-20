@@ -1,0 +1,108 @@
+{
+ "shots": [
+  {
+   "file": "src-walmart.png",
+   "sheet": "Store Summary",
+   "what": "Walmart AEX Store Summary: one block per item (stock number, colour, brand, costs) with total units, monthly receipt plan (Mar/Apr/May) and per-cluster initial set quantities.",
+   "boxes": {
+    "grid": [
+     0,
+     62,
+     1440,
+     718
+    ],
+    "title_bar": [
+     0,
+     0,
+     1440,
+     34
+    ],
+    "sheet_tabs": [
+     0,
+     780,
+     1440,
+     30
+    ],
+    "header_row": [
+     47,
+     87,
+     1293,
+     24
+    ],
+    "colour_column": [
+     287,
+     135,
+     130,
+     624
+    ],
+    "units_and_months": [
+     417,
+     87,
+     361,
+     672
+    ],
+    "cluster_qty_block": [
+     778,
+     87,
+     562,
+     672
+    ],
+    "style_stock_columns": [
+     47,
+     87,
+     240,
+     672
+    ]
+   }
+  },
+  {
+   "file": "src-quince.png",
+   "sheet": "Detail",
+   "what": "Quince forecast Detail sheet: style, product name and colour per row, with Open POs / Req Receipts attribute rows and monthly unit columns (Apr 27, May 27). No sizes in the file.",
+   "boxes": {
+    "grid": [
+     0,
+     62,
+     1440,
+     718
+    ],
+    "title_bar": [
+     0,
+     0,
+     1440,
+     34
+    ],
+    "sheet_tabs": [
+     0,
+     780,
+     1440,
+     30
+    ],
+    "header_row": [
+     47,
+     87,
+     1344,
+     24
+    ],
+    "style_colour_columns": [
+     441,
+     87,
+     566,
+     672
+    ],
+    "month_columns": [
+     1199,
+     87,
+     192,
+     672
+    ],
+    "attribute_column": [
+     1103,
+     87,
+     96,
+     672
+    ]
+   }
+  }
+ ]
+}

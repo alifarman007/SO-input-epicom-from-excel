@@ -185,6 +185,9 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .seg-option input:focus-visible + span { box-shadow: var(--ring); }
 .field:disabled .seg { opacity: .55; }
 .field:disabled .seg-option input { cursor: not-allowed; }
+.accounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
+.coming { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.3; letter-spacing: .02em; }
+.field:disabled .coming { opacity: .55; }   /* the account options are a .seg: dimmed by the rule above */
 
 .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 140px;
   padding: 24px 16px; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-xl);
@@ -245,6 +248,10 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .fact dt { color: var(--muted); font-size: 13px; font-weight: 400; }
 .fact dd { margin-top: 4px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .fact-num dd { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
+/* a number is not cut in two ("122,76" / "4"): its box is at least as wide as the number, but never wider than the
+   card; only a value longer than the card is broken */
+.fact-num { min-width: auto; max-width: 100%; }
+.fact-num dd { overflow-wrap: break-word; }
 .pill { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--blue-tint);
   color: var(--navy); font-size: 12px; font-weight: 500; vertical-align: 2px; white-space: nowrap; }
 
@@ -474,6 +481,8 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .seg-sm { background: var(--surface); }
 .seg-sm .seg-option span { padding: 5px 12px; font-size: 13px; }
 .seg-sm .seg-option input:checked + span { background: var(--blue-tint); box-shadow: none; }
+/* the keyboard focus ring, also on the chosen option (the rule above takes its shadow away) */
+.seg-sm .seg-option input:focus-visible + span { box-shadow: var(--ring); }
 
 .grid-select tbody tr { cursor: pointer; }
 .grid .sel { width: 1%; padding-right: 0; }
@@ -585,6 +594,9 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
   .seg-option span { padding: 7px 8px; text-align: center; }
   .seg-sm { grid-template-columns: repeat(3, 1fr); }
   .seg-sm .seg-option span { padding: 5px 4px; white-space: normal; }
+  /* the account options keep their own width (one option, Liverpool, is not a third of a full-width track) */
+  .accounts .seg { display: inline-flex; width: auto; }
+  .accounts .seg-option span { padding: 5px 12px; }
   .assign { padding: 14px 16px; }
   .buyer, .pick { flex: 1 1 100%; }
   .buyer-input { flex: 1 1 auto; width: auto; }

@@ -5,6 +5,7 @@
    Every column of the order lines has a filter (Excel's way: type to search its values, tick the ones to show).
    Quince only: its file has no sizes; a card asks for each style's size ratio (%), and Calculate reads the file again
    with it (the server splits the units into sizes).
+   Dockers only: its orders come by account; a line under the customers lists them (Liverpool now, the rest are coming).
    Plain JavaScript, no build step, no external requests. Server and file data never go into
    innerHTML: the DOM is built with createElement / textContent only. */
 "use strict";
@@ -48,6 +49,9 @@
       file2: "Finished Goods Order List (sheet 'ExcelOut(PO)')", extensions: [".xlsx", ".xlsm", ".xls"] },
     { id: "quince", name: "Quince", file: "Forecast file (sheet 'Detail')", file2: "",
       extensions: [".xlsx", ".xlsm", ".xls"], ratioSizes: ["XS", "S", "M", "L", "XL", "XXL", "XXXL"] },
+    { id: "dockers", name: "Dockers", file: "Liverpool Order Commit file (sheet 'EPIC')", file2: "",
+      extensions: [".xlsx", ".xlsm", ".xls"], accounts: [{ id: "liverpool", name: "Liverpool" }],
+      accountsComing: ["IAC", "RETRO", "ORBICO", "KARMA", "BR", "MODALUX"] },
   ];
   // __proto__: null, so a key from the data such as "constructor" finds nothing.
   const TOTAL_LABELS = {
@@ -120,6 +124,7 @@
   const els = {
     health: $("health"), healthText: $("health-text"), api: $("api"), apiUrl: $("api-url"), apiCurl: $("api-curl"),
     upload: $("upload"), customerSet: $("customer-set"), customerOptions: $("customer-options"),
+    accountRow: $("account-row"), accountOptions: $("account-options"), accountComing: $("account-coming"),
     customerHint: $("customer-hint"), drop: $("drop"), dropTitle: $("drop-title"), dropTypes: $("drop-types"),
     fileInput: $("file-input"),
     fileRow: $("file-row"), fileName: $("file-name"), fileSize: $("file-size"), fileNote: $("file-note"),
@@ -141,6 +146,8 @@
     focusBack: null,     // element to give the focus back to after a run
     view: null,          // the report on screen (table, file numbers and JSON state)
     customer: "",        // the customer of the last run: a cancelled customer change goes back to it
+    account: "",         // the account of the last run (Dockers): a cancelled account change goes back to it
+    accounts: new Map(), // per customer: the account the user chose
     fileLists: new Map(), // file numbers loaded in this visit, per "customer|buyer" (Reload asks again)
     buyers: new Map(),   // per customer: the buyer name the user asked for (when not the default one)
     colf: null,          // the column filter pop-up that is open (one at a time)
@@ -178,9 +185,42 @@
     updateCustomerInfo();
   }
 
+  /** The account the user chose ("" when there is none, or the account row is hidden). */
+  const selectedAccount = () => (els.accountRow.hidden ? ""
+    : (els.accountOptions.querySelector("input:checked") || { value: "" }).value);
+
+  /** Dockers: the account options of the chosen customer, and the accounts that are coming (a very small line). */
+  function renderAccounts() {
+    const customer = customerById(selectedCustomer());
+    const accounts = customer && Array.isArray(customer.accounts) ? customer.accounts : [];
+    if (!customer || !accounts.length) {
+      els.accountRow.hidden = true;
+      els.accountOptions.replaceChildren();
+      els.accountComing.textContent = "";
+      return;
+    }
+    const remembered = state.accounts.get(customer.id);
+    const chosen = accounts.some((a) => a.id === remembered) ? remembered : accounts.length === 1 ? accounts[0].id : "";
+    const inputs = Array.from(els.accountOptions.querySelectorAll("input"));
+    const same = inputs.length === accounts.length && inputs.every((input, k) => input.value === accounts[k].id
+      && input.nextElementSibling && input.nextElementSibling.textContent === accounts[k].name);
+    if (same) {
+      for (const input of inputs) input.checked = input.value === chosen;
+    } else {
+      els.accountOptions.replaceChildren(...accounts.map((a) => h("label", { className: "seg-option" },
+        h("input", { type: "radio", name: "account", value: a.id, checked: a.id === chosen }),
+        h("span", { text: a.name }))));
+    }
+    const coming = Array.isArray(customer.accountsComing) ? customer.accountsComing : [];
+    els.accountComing.textContent = coming.length ? `${coming.join(", ")} ${coming.length === 1 ? "is" : "are"} coming` : "";
+    els.accountComing.hidden = !coming.length;
+    els.accountRow.hidden = false;
+  }
+
   function updateCustomerInfo() {
     const id = selectedCustomer();
     const customer = customerById(id);
+    renderAccounts();
     const exts = extensionsFor(id);
     const two = needsTwo(id);
     els.customerHint.textContent = !customer ? "Choose the customer first."
@@ -201,7 +241,11 @@
     const list = data.customers.filter((c) => isObject(c) && typeof c.id === "string" && c.id && c.id !== "auto")
       .map((c) => ({ id: c.id, name: String(c.name || c.id), file: String(c.file || ""), file2: String(c.file2 || ""),
         extensions: Array.isArray(c.extensions) ? c.extensions.map((e) => String(e).toLowerCase()) : [],
-        ratioSizes: Array.isArray(c.ratio_sizes) ? c.ratio_sizes.filter((z) => typeof z === "string" && z.trim()) : [] }));
+        ratioSizes: Array.isArray(c.ratio_sizes) ? c.ratio_sizes.filter((z) => typeof z === "string" && z.trim()) : [],
+        accounts: Array.isArray(c.accounts) ? c.accounts.filter((a) => isObject(a) && typeof a.id === "string" && a.id)
+          .map((a) => ({ id: a.id, name: String(a.name || a.id) })) : [],
+        accountsComing: Array.isArray(c.accounts_coming)
+          ? c.accounts_coming.filter((z) => typeof z === "string" && z.trim()) : [] }));
     return list.length ? list : null;
   }
 
@@ -372,6 +416,13 @@
         : `${names} is ready. Click the customer above and it is read at once.`);
       return;
     }
+    const chosenCustomer = customerById(customer);
+    const account = selectedAccount();
+    state.account = account;
+    if (chosenCustomer && chosenCustomer.accounts && chosenCustomer.accounts.length && !account) {
+      setBanner("warn", "Choose the account", `Choose the ${chosenCustomer.name} account above and the file is read at once.`);
+      return;
+    }
     const two = needsTwo(customer);
     if (two && files.length < 2) {
       const c = customerById(customer);
@@ -389,17 +440,18 @@
     }
     if (runId !== state.run) return;
     if (problem) showError(problem);
-    else upload(send, customer, runId, ratioToUpload(customer, send));
+    else upload(send, customer, runId, ratioToUpload(customer, send), account);
   }
 
   /** POST the file(s): 'file', and 'file2' for a two-file customer (Uniqlo; the server tells them apart); Quince: the
       size ratio in 'size_ratio' once it was calculated. */
-  function upload(files, customer, runId, ratio) {
+  function upload(files, customer, runId, ratio, account) {
     const form = new FormData();
     form.append("customer", customer);
     form.append("file", files[0], files[0].name);
     if (files[1]) form.append("file2", files[1], files[1].name);
     if (ratio) form.append("size_ratio", JSON.stringify(ratio));
+    if (account) form.append("account", account);
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
     const finish = (handler) => () => {
@@ -648,7 +700,8 @@
     const known = customerById(report.customer);
     const name = report.customer_name || (known && known.name) || report.customer || "—";
     const items = [
-      fact("Customer", [String(name), report.detected === true ? h("span", { className: "pill" }, "auto-detected") : null],
+      fact("Customer", [String(name) + (typeof report.account_name === "string" && report.account_name
+        ? ` · ${report.account_name}` : ""), report.detected === true ? h("span", { className: "pill" }, "auto-detected") : null],
         "fact-customer"),
     ];
     if (isObject(report.files)) {          // two files (Uniqlo): one fact per file
@@ -680,6 +733,7 @@
   function sourceNote(report) {
     const src = isObject(report.source) ? report.source : null;
     const used = src && isObject(src.quantity_column) ? src.quantity_column : null;
+    if (src && !used && isObject(src.columns)) return dockersNote(src);
     if (!used || typeof used.header !== "string") return null;
     const others = Array.isArray(src.other_quantity_columns) ? src.other_quantity_columns.filter(isObject) : [];
     const kinds = isObject(src.attributes) ? Object.keys(src.attributes).filter((k) => k !== "(blank)") : [];
@@ -690,6 +744,20 @@
     const date = isObject(src.export_date) ? src.export_date : {};
     if (date.date) text += `. Delivery date: the Export Date ${date.text || ""} → ${date.date}${date.read_as ? ` (${date.read_as})` : ""}`;
     return h("p", { className: "note" }, `${text}.`);
+  }
+
+  /** Dockers: which columns of the sheet the quantity, size and delivery date come from, and the ones not used. */
+  function dockersNote(src) {
+    const header = (key) => (isObject(src.columns[key]) && typeof src.columns[key].header === "string"
+      && src.columns[key].header ? `“${src.columns[key].header}”` : "");
+    const parts = [["quantity", "quantity"], ["size", "size"], ["delivery_date", "delivery date"]]
+      .filter(([key]) => header(key)).map(([key, label]) => `${label} from ${header(key)}`);
+    const unused = (Array.isArray(src.not_used) ? src.not_used : []).filter((c) => isObject(c) && typeof c.header === "string" && c.header)
+      .map((c) => `“${c.header}”${isPositive(c.quantity) ? ` (${plural(c.quantity, "unit", "units")})` : ""}`);
+    const sheet = typeof src.sheet === "string" && src.sheet ? `Sheet “${src.sheet}”` : "";
+    let text = [sheet, parts.join(", ")].filter(Boolean).join(": ");
+    if (unused.length) text += `${text ? ". " : ""}Not used: ${unused.join(", ")}`;
+    return text ? h("p", { className: "note" }, `${text}.`) : null;
   }
 
   function undatedNote(view) {
@@ -794,7 +862,9 @@
     if (has("po")) cols.push({ key: "po", label: "PO" });
     if (has("order_plan_number")) cols.push({ key: "order_plan_number", label: "Order plan" });
     if (has("source")) cols.push({ key: "source", label: "Source", display: (v) => SOURCE_LABELS[v] || v });
-    cols.push({ key: "style", label: "Style" }, { key: "colour", label: "Colour" }, { key: "size", label: "Size" });
+    cols.push({ key: "style", label: "Style" });
+    if (has("upc")) cols.push({ key: "upc", label: "UPC" });
+    cols.push({ key: "colour", label: "Colour" }, { key: "size", label: "Size" });
     if (has("in_store_date")) cols.push({ key: "in_store_date", label: "In-store date" });
     cols.push({ key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
     return cols;
@@ -3106,9 +3176,20 @@
       if (state.files.length && !state.busy && !confirmDiscard()) {
         // cancelled: the customer of the result on screen stays chosen
         for (const input of els.customerOptions.querySelectorAll("input")) input.checked = input.value === state.customer;
+        renderAccounts();
         return;
       }
       updateCustomerInfo();
+      if (state.files.length && !state.busy) run();
+    });
+    els.accountOptions.addEventListener("change", () => {
+      if (state.files.length && !state.busy && !confirmDiscard()) {
+        // cancelled: the account of the result on screen stays chosen
+        for (const input of els.accountOptions.querySelectorAll("input")) input.checked = input.value === state.account;
+        return;
+      }
+      const customer = selectedCustomer();
+      if (customer) state.accounts.set(customer, selectedAccount());
       if (state.files.length && !state.busy) run();
     });
     els.drop.addEventListener("click", openPicker);

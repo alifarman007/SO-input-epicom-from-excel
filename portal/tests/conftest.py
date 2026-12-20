@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 import os
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -29,6 +29,7 @@ WALMART_LOCK = WALMART_3250.with_name("~$" + WALMART_3250.name)
 UNIQLO_RM = ROOT / "uniqlo" / "data" / "input" / "RawMaterialOrderListReport - 2026-12-10T132345.195 1.xlsx"
 UNIQLO_FG = ROOT / "uniqlo" / "data" / "input" / "FinishedGoodsOrderList (97) 1.xls"     # a real BIFF .xls
 QUINCE_FILE = ROOT / "quince" / "data" / "input" / "F1-- Forecast Epic 1202.xlsx"
+DOCKERS_FILE = ROOT / "dockers" / "liverpool" / "Liverpool Size Breakdown Qty rework for CIMS Update.xlsx"
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
@@ -110,6 +111,23 @@ def quince_forecast(rows: list[list[Any]] | None = None, export_date: Any = "1/1
     rows = rows if rows is not None else QUINCE_ROWS
     return workbook({"Detail": [["DETAIL DATA"], ["Company", "Detail Export"], ["Export Date", export_date], [],
                                 ["Metric", "Production XF Units & Required Material Qty"], [], QUINCE_HEADER, *rows]})
+
+
+DOCKERS_HEADER = ["File", "Style", "Program Name", "Product Name", "PO", "Color", "PC9", "UPC", "FOB",
+                  "Dalivery Date", "SIZE", "Final QTY", "Size 1", "Booking Qty"]
+DOCKERS_ROWS = [["CIPL-1", "0032D", "Prog", "Jean", "EPICH1270001", "NAVY BLAZER", "193923", 198627125845.0, 9.5,
+                 date(2026, 9, 30), 3030.0, 2.0, "30x30", 8.0],
+                ["CIPL-1", "0032D", "Prog", "Jean", "EPICH1270001", "NAVY BLAZER", "193923", 198627125846.0, 9.5,
+                 date(2026, 9, 30), 3032.0, 5.0, "30x32", 11.0],
+                ["CIPL-1", 59409.0, "Prog", "Jean", "EPICH1270002", "MOLE", "193924", "", 9.5,
+                 date(2026, 9, 30), 3030.0, 7.0, "30x30", 12.0]]
+
+
+def dockers_liverpool(rows: list[list[Any]] | None = None) -> bytes:
+    """A small Dockers Liverpool order file (sheet 'EPIC': a title row, the header, then the rows): 3 lines, 14 units
+    (the last one has no UPC; its style is the number 59409)."""
+    rows = rows if rows is not None else DOCKERS_ROWS
+    return workbook({"EPIC": [["", "", "", "", "", "", "", "", "", "", "", 14], DOCKERS_HEADER, *rows]})
 
 
 def upload2(client: TestClient, first: tuple[str, bytes | Path], second: tuple[str, bytes | Path] | None,

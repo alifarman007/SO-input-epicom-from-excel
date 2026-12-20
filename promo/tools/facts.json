@@ -1,0 +1,71 @@
+{
+ "quince_banner": "–\n\nEnter the size ratio\n\nThis Quince file has the units of each style and colour, but no sizes. Enter each style's size ratio (%) below, then press Calculate.",
+ "quince_ratio_head": [
+  "Style",
+  "Units",
+  "XS",
+  "S",
+  "M",
+  "L",
+  "XL",
+  "XXL",
+  "XXXL",
+  "Total"
+ ],
+ "quince_ratio_rows": [
+  "All styles Fills the column for every style 90,388 ",
+  "W-LKT-54 Women's Flowknit Breeze Long Sleeve Top 9,461 —",
+  "W-LKT-117 Women's Flowknit Breeze Short Sleeve Polo 640 —",
+  "W-LKT-119 Women's Flowknit Breeze Boxy Cropped Tee 8,146 —",
+  "W-LKT-13 Women's Flowknit Breeze Tee 9,029 —",
+  "W-DRS-63 Women's Flowknit Breeze Fit & Flare Dress 2,180 —",
+  "W-LKT-12 Women's Flowknit Breeze High-Neck Tank 10,093 —",
+  "W-SHT-31 Women's CloudComfort High-Rise Sweatshort 3,507 —",
+  "W-PNT-181 Women's CloudComfort High-Rise Cropped Sweatpant 3,092 —",
+  "W-PNT-236 Women's CloudComfort Wide Leg Pant - 30.5\" 10,409 —",
+  "W-PNT-268 Women's CloudComfort Wide Leg Pants - 28.5\" 8,579 —",
+  "W-HKT-40 Women's CloudComfort Crewneck Sweatshirt 13,677 —",
+  "W-HKT-44 Women's CloudComfort Half Zip Sweatshirt 8,149 —",
+  "W-HKT-46 Women's CloudComfort Full-Zip Sweatshirt 3,426 —"
+ ],
+ "quince_typed": {
+  "XS": 10,
+  "S": 20,
+  "M": 25,
+  "L": 20,
+  "XL": 15,
+  "XXL": 6,
+  "XXXL": 4
+ },
+ "quince_ratio_status": "13 of 13 styles have a size ratio. Press Calculate.",
+ "quince_ratio_rows_filled": [
+  "All stylesFills the column for every style | 90,388 | 10 | 20 | 25 | 20 | 15 | 6 | 4 | 100%",
+  "W-LKT-54Women's Flowknit Breeze Long Sleeve Top | 9,461 | 10 | 20 | 25 | 20 | 15 | 6 | 4 | 100%",
+  "W-LKT-117Women's Flowknit Breeze Short Sleeve Polo | 640 | 10 | 20 | 25 | 20 | 15 | 6 | 4 | 100%"
+ ],
+ "quince_banner_after": "✓\n\nPASS — ready for the ERP\n\n462 order lines, 90,388 units: 13 style(s) (66 colours) split into sizes by the size ratio; delivery date 2026-12-01. No errors (0 warning(s)).",
+ "quince_facts": "Customer\nQuince\nFile\nF1-- Forecast Epic 1202.xlsx\nOrder lines\n462\nUnits\n90,388\nStyles\n13\nDelivery dates\n1",
+ "quince_headers": [
+  "",
+  "Style",
+  "Colour",
+  "Size",
+  "Delivery date",
+  "Quantity",
+  "File no"
+ ],
+ "quince_rows": [
+  " | W-LKT-54 | White | XS | 2026-12-01 | 216 | —",
+  " | W-LKT-54 | White | S | 2026-12-01 | 431 | —",
+  " | W-LKT-54 | White | M | 2026-12-01 | 539 | —",
+  " | W-LKT-54 | White | L | 2026-12-01 | 431 | —",
+  " | W-LKT-54 | White | XL | 2026-12-01 | 324 | —",
+  " | W-LKT-54 | White | XXL | 2026-12-01 | 130 | —",
+  " | W-LKT-54 | White | XXXL | 2026-12-01 | 86 | —",
+  " | W-LKT-54 | True | Black | XS | 2026-12-01 | 219 | —",
+  " | W-LKT-54 | True | Black | S | 2026-12-01 | 438 | —",
+  " | W-LKT-54 | True | Black | M | 2026-12-01 | 548 | —",
+  " | W-LKT-54 | True | Black | L | 2026-12-01 | 438 | —",
+  " | W-LKT-54 | True | Black | XL | 2026-12-01 | 329 | —"
+ ]
+}

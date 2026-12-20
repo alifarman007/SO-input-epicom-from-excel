@@ -18,6 +18,7 @@ import pytest
 
 from conftest import error_of
 from so_portal.config import DEFAULT_FILE_API_URL, ConfigError, Settings
+from so_portal.customers import CUSTOMERS
 from so_portal.file_numbers import BUYERS, auth_header, read_file_list
 from so_portal.errors import PortalError
 
@@ -109,12 +110,17 @@ def test_file_numbers_for_a_customer(files_client, service):
     assert sent["headers"]["authorization"] == AUTH
 
 
-@pytest.mark.parametrize("customer", ["amazon", "dunnes", "walmart", "uniqlo", "quince"])
-def test_each_customer_asks_for_its_buyer(files_client, service, customer):
+@pytest.mark.parametrize("customer, buyer", [("amazon", "Amazon"), ("dunnes", "Dunnes"), ("walmart", "Walmart"),
+                                             ("uniqlo", "Uniqlo"), ("quince", "Quince"), ("dockers", "Dockers")])
+def test_each_customer_asks_for_its_buyer(files_client, service, customer, buyer):
     response = file_numbers(files_client, customer=customer.upper())
     assert response.status_code == 200, response.text
-    assert (response.json()["customer"], response.json()["buyer"]) == (customer, BUYERS[customer])
-    assert service.requests[-1]["body"] == {"buyer": BUYERS[customer]}
+    assert (response.json()["customer"], response.json()["buyer"]) == (customer, buyer)
+    assert service.requests[-1]["body"] == {"buyer": buyer}
+
+
+def test_every_customer_has_a_buyer():
+    assert set(BUYERS) == set(CUSTOMERS)
 
 
 def test_another_buyer_name(files_client, service):
@@ -181,7 +187,8 @@ def test_customer_or_buyer_needed(files_client, service, params):
 
 def test_unknown_customer(files_client, service):
     body = error_of(file_numbers(files_client, customer="Tesco"), 400, "INVALID_CUSTOMER")
-    assert body["error"]["message"] == "Unknown customer 'Tesco'. Use one of: amazon, dunnes, walmart, uniqlo, quince."
+    assert body["error"]["message"] == ("Unknown customer 'Tesco'. Use one of: amazon, dunnes, walmart, uniqlo, "
+                                        "quince, dockers.")
     assert "buyer" in body["error"]["hint"]
     assert not service.requests
 

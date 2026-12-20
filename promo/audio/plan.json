@@ -1,0 +1,45 @@
+{
+ "duration": 97.5,
+ "clips": [
+  {
+   "file": "audio/s1_a.mp3",
+   "start": 0.9,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s2_b.mp3",
+   "start": 13.5,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s3_a.mp3",
+   "start": 26.8,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s4_a.mp3",
+   "start": 44.8,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s5_b.mp3",
+   "start": 60.2,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s6_b.mp3",
+   "start": 72.8,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s7_a.mp3",
+   "start": 80.9,
+   "gain_db": 0
+  },
+  {
+   "file": "audio/s8_a.mp3",
+   "start": 89.5,
+   "gain_db": 0
+  }
+ ]
+}

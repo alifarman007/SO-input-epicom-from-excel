@@ -149,6 +149,9 @@ UNIQLO_MORE = ("excelout(yarn)", "excelout(fabric)", "excelout(trim)", "excelout
 # the Quince forecast export ("Detail Export"): a sheet "Detail". The name is common, so it counts only when no other
 # customer matches (another customer's file with an extra "Detail" sheet stays that customer's)
 QUINCE_SHEET = "detail"
+# the Dockers Liverpool Order Commit file: the data is in the sheet "EPIC" ("EPIC (2)" and "EPIC (3)" are old
+# copies). Like "Detail" it counts only when no other customer matches
+DOCKERS_SHEET = "epic"
 
 
 def normalise(name: str) -> str:
@@ -170,8 +173,11 @@ def detect_customer(sheets: list[str]) -> Detection:
     compact = [name.replace(" ", "") for name in names]             # "ExcelOut (PO)" too
     if any(name in compact for name in UNIQLO_SHEETS):
         scores["uniqlo"] = sum(name in compact for name in UNIQLO_SHEETS + UNIQLO_MORE)
-    if QUINCE_SHEET in names and not scores:
-        scores["quince"] = 1
+    if not scores:                                                  # the weak signals: only when nobody else matches
+        if QUINCE_SHEET in names:
+            scores["quince"] = 1
+        if DOCKERS_SHEET in names:
+            scores["dockers"] = 1
     candidates = sorted(scores, key=lambda customer: -scores[customer])
     note = None
     if "asin data" in names and "amazon" not in scores:

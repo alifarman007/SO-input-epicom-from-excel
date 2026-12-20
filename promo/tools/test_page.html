@@ -1,0 +1,14 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:#000}#s{position:relative;width:1920px;height:1080px;overflow:hidden;background:#123;font-family:Arial}
+#box{position:absolute;top:700px;left:0;width:200px;height:200px;background:#f80}
+#n{position:absolute;top:200px;left:0;width:1920px;text-align:center;font-size:300px;color:#fff}
+#bg2{position:absolute;inset:0;background:#520;opacity:0}</style></head><body><div id="s"><div id="bg2"></div><div id="n">0</div><div id="box"></div></div>
+<script>
+window.VIDEO={duration:6,fps:30};
+const A=[];
+function mk(el,kf,o){const a=el.animate(kf,Object.assign({fill:"both",easing:"linear"},o));a.pause();A.push(a);}
+mk(document.getElementById("box"),[{transform:"translateX(0)"},{transform:"translateX(1720px)"}],{duration:6000});
+mk(document.getElementById("bg2"),[{opacity:0},{opacity:0,offset:0.4999},{opacity:1,offset:0.5},{opacity:1}],{duration:6000});
+window.seek=function(t){A.forEach(a=>a.currentTime=t*1000);document.getElementById("n").textContent=Math.round(t*30);};
+window.ready=document.fonts.ready.then(()=>seek(0));
+</script></body></html>

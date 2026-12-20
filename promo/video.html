@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SO Portal promo</title>
+<style>
+@font-face{font-family:"Plex";font-weight:400 600;src:url("fonts/plex-sans.woff2") format("woff2")}
+@font-face{font-family:"PlexMono";font-weight:400;src:url("fonts/plex-mono-400.woff2") format("woff2")}
+@font-face{font-family:"PlexMono";font-weight:500;src:url("fonts/plex-mono-500.woff2") format("woff2")}
+:root{--blue:#0056b3;--navy:#1d306d;--tint:#e6eff9;--green:#1e9a63;--amber:#f59e0b;--ink:#0f172a;--muted:#64748b;--line:#e3e6ef;--bg:#f4f6fa;--sky:#8cc0ff}
+*{box-sizing:border-box}
+html,body{margin:0;background:#070c1f;overflow:hidden}
+#stage{position:relative;width:1920px;height:1080px;overflow:hidden;transform-origin:0 0;font-family:"Plex","Segoe UI",sans-serif;color:#fff;
+  background:radial-gradient(1300px 820px at 72% 16%,#27469c 0%,#172757 44%,#0a1230 100%)}
+#stage::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.075) 1.2px,transparent 1.4px);background-size:38px 38px}
+.scene{position:absolute;inset:0;opacity:0;visibility:hidden}
+.scene>*, .abs{position:absolute}
+.h1{left:110px;top:78px;font-weight:600;font-size:64px;letter-spacing:-.022em;line-height:1.1;white-space:nowrap}
+.h2{left:112px;top:176px;font-weight:600;font-size:44px;letter-spacing:-.015em;color:var(--sky);white-space:nowrap}
+.sky{color:var(--sky)}
+.mono{font-family:"PlexMono",Consolas,monospace}
+
+/* scene 1: file cards */
+.fcard{left:0;top:0;width:320px;height:214px;border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 22px 60px rgba(3,8,30,.45),0 2px 6px rgba(3,8,30,.3);padding:16px 20px;transform-origin:0 0}
+.fcard .nm{display:flex;align-items:center;gap:10px;font-weight:600;font-size:23px;letter-spacing:-.01em}
+.xl{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:#1e7145;color:#fff;font:700 15px "Plex",sans-serif;flex:none}
+.fcard .ft{margin-top:2px;color:var(--muted);font-size:15px;height:22px}
+.fcard .grid{position:relative;margin-top:10px;width:280px;height:112px;border:1px solid #dfe4ee;border-radius:6px;overflow:hidden;
+  background-image:linear-gradient(#e9edf4 1px,transparent 1px),linear-gradient(90deg,#e9edf4 1px,transparent 1px);background-size:100% 14px,28px 100%}
+.fcard .grid i{position:absolute;border-radius:3px;display:block}
+.sheet{left:440px;top:292px;width:1370px;height:690px;border-radius:22px;background:#fff;color:var(--ink);box-shadow:0 30px 80px rgba(3,8,30,.5);overflow:hidden}
+.sheet .bar{display:flex;align-items:center;justify-content:space-between;height:86px;padding:0 34px;border-bottom:1px solid var(--line)}
+.sheet .bar b{font-size:31px;font-weight:600;letter-spacing:-.015em}
+.badge{font-size:21px;font-weight:600;color:#9a6400;background:#fdf5e4;border:1px solid #f0d496;border-radius:999px;padding:7px 18px}
+.trow{display:grid;grid-template-columns:270px 420px 220px 260px 1fr;align-items:center;height:86px;padding:0 34px;border-bottom:1px solid var(--line);font:500 29px "PlexMono",monospace}
+.trow.head{height:62px;background:var(--bg);font:600 19px "Plex",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.trow span:last-child{text-align:right}
+.caret{display:inline-block;width:3px;height:32px;background:var(--blue);vertical-align:-6px;margin-left:2px}
+
+/* logo */
+.logo{display:flex;align-items:center;gap:30px;white-space:nowrap}
+.mark{display:flex;align-items:center;justify-content:center;width:124px;height:124px;border-radius:32px;background:#fff;color:var(--navy);box-shadow:0 18px 50px rgba(0,0,0,.35);flex:none}
+.mark svg{width:70px;height:70px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.logo .wm{font-size:124px;font-weight:600;letter-spacing:-.035em;line-height:1}
+.logo .ws{font-size:32px;color:#b9c8ee;margin-top:6px;letter-spacing:.01em}
+
+/* scene 3: AI agent */
+.orbw{left:0;top:0;width:0;height:0}
+.orb{position:absolute;left:-110px;top:-110px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#bfe0ff 0%,#4f96ff 30%,#0b5fd0 62%,#12307c 100%);
+  box-shadow:0 0 90px rgba(86,156,255,.75),inset 0 -18px 40px rgba(6,20,70,.55);display:flex;align-items:center;justify-content:center}
+.orb svg{width:104px;height:104px;fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ring{position:absolute;left:-110px;top:-110px;width:220px;height:220px;border-radius:50%;border:2px solid rgba(140,192,255,.8)}
+.orbl{position:absolute;left:-300px;width:600px;top:136px;text-align:center;font-size:50px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.soon{display:inline-block;margin-top:10px;font-size:19px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:#ffd58a;border:1.5px solid rgba(255,213,138,.7);border-radius:999px;padding:5px 16px}
+.srcw{left:80px;top:270px;width:1120px;height:630px;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 30px 80px rgba(3,8,30,.55);transform-origin:0 0}
+.srcw img{position:absolute;left:0;top:0;width:100%;height:100%}
+.beam{position:absolute;left:0;top:0;width:100%;height:120px;background:linear-gradient(rgba(79,150,255,0),rgba(79,150,255,.34) 78%,rgba(190,225,255,.95) 97%,rgba(79,150,255,0))}
+.det{position:absolute;border:3px solid var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border-radius:8px}
+.det span{position:absolute;left:-3px;bottom:100%;margin-bottom:3px;background:var(--c);color:#fff;font:600 19px "Plex",sans-serif;padding:3px 12px;border-radius:7px;white-space:nowrap}
+.det.r span{left:auto;right:-3px}
+.panel{left:1010px;top:206px;width:830px;height:668px;border-radius:22px;background:#fff;color:var(--ink);box-shadow:0 30px 80px rgba(3,8,30,.5);padding:28px 36px}
+.panel .ph{font:600 18px "Plex",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.kv{position:absolute;left:36px;display:flex;align-items:center;gap:18px;height:56px}
+.kv label{width:120px;font-size:22px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:12px;font:500 26px "PlexMono",monospace;background:var(--tint);color:var(--navy);border-radius:12px;padding:8px 18px}
+.sw{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#5d86bd,#35598f)}
+.srow{position:absolute;left:36px;width:758px;height:54px;display:flex;align-items:center}
+.srow .sz{width:200px;font:500 24px "PlexMono",monospace;color:var(--ink)}
+.srow .bw{flex:1;height:16px;border-radius:8px;background:#eef2f8;overflow:hidden;margin-right:22px}
+.srow .bw i{display:block;height:100%;width:100%;border-radius:8px;background:linear-gradient(90deg,#0056b3,#4f96ff);transform-origin:0 50%}
+.srow .q{width:120px;text-align:right;font:500 27px "PlexMono",monospace}
+.tot{position:absolute;left:36px;width:758px;top:584px;display:flex;justify-content:space-between;align-items:center;border-top:2px solid var(--line);padding-top:14px;font-size:23px;color:var(--muted)}
+.tot b{font:500 30px "PlexMono",monospace;color:var(--ink)}
+svg.flow{left:0;top:0;width:1920px;height:1080px;overflow:visible}
+svg.flow path{fill:none;stroke:#8cc0ff;stroke-width:4;stroke-linecap:round;stroke-dasharray:2 16}
+
+/* app view (real screenshots) */
+.app{left:0;top:0;width:1440px;height:810px;overflow:hidden;transform-origin:0 0;background:#f4f6fa;box-shadow:0 40px 120px rgba(3,8,30,.6)}
+.world{position:absolute;left:0;top:0;width:1440px;height:810px;transform-origin:0 0}
+.world img.shot{position:absolute;left:0;top:0;width:1440px;height:810px}
+.over{position:absolute;inset:0}
+.hl{position:absolute;border:3px solid var(--amber);border-radius:10px;box-shadow:0 0 0 5px rgba(245,158,11,.2),0 10px 34px rgba(245,158,11,.28)}
+.hl span{position:absolute;left:-3px;bottom:100%;margin-bottom:7px;background:var(--amber);color:#1b1300;font:600 15px "Plex",sans-serif;padding:3px 11px;border-radius:7px;white-space:nowrap}
+.hl.below span{bottom:auto;top:100%;margin:7px 0 0}
+.hl.big{border-width:4px}
+.hl.big span{font-size:22px;padding:5px 14px;left:-4px}
+.spot{position:absolute;border-radius:12px;box-shadow:0 0 0 3000px rgba(10,18,48,.42)}
+.cursor{position:absolute;left:-4px;top:-3px;width:30px;height:30px;z-index:50;filter:drop-shadow(0 3px 5px rgba(0,0,0,.35))}
+.ripple{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid var(--amber);background:rgba(245,158,11,.25);z-index:49}
+.fchip{position:absolute;left:0;top:0;display:flex;align-items:center;gap:12px;background:#fff;color:var(--ink);border:1px solid #d3d8e3;border-radius:12px;padding:10px 16px 10px 12px;font:600 14px "Plex",sans-serif;box-shadow:0 14px 34px rgba(15,23,42,.25);white-space:nowrap;z-index:48}
+.fchip small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.fchip .xl{width:30px;height:30px;font-size:17px}
+.fchip.big{font-size:19px;padding:13px 22px 13px 14px;border-radius:14px}
+.fchip.big small{font-size:14px}
+.fchip.big .xl{width:38px;height:38px;font-size:21px;border-radius:8px}
+.cap{left:50%;bottom:54px;transform:translateX(-50%);background:rgba(10,18,48,.94);color:#fff;font-weight:600;font-size:38px;letter-spacing:-.012em;padding:18px 36px;border-radius:20px;white-space:nowrap;box-shadow:0 18px 50px rgba(3,8,30,.45);border:1px solid rgba(140,192,255,.28)}
+.cap b{color:var(--sky);font-weight:600}
+.pill{background:rgba(255,255,255,.1);border:1.5px solid rgba(190,215,255,.45);color:#fff;border-radius:999px;font-size:30px;font-weight:600;padding:12px 30px;white-space:nowrap}
+.tick{display:flex;align-items:center;gap:18px;font-size:44px;font-weight:600;letter-spacing:-.015em;white-space:nowrap}
+.tick i{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:50%;background:var(--green);flex:none}
+.tick svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+#fadeout{position:absolute;inset:0;background:#060a1c;opacity:0;pointer-events:none}
+#hint{position:fixed;left:12px;bottom:10px;color:#9fb0d8;font:13px "Segoe UI",sans-serif}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hint"></div>
+<script>
+"use strict";
+/* ------------------------------------------------------------------ engine
+   Every animation is one Web Animation that spans the whole video and is paused; seek(t) sets currentTime on all of
+   them, so a frame depends only on t (the renderer steps t frame by frame). */
+const DUR = 97.5, FPS = 30;
+window.VIDEO = { duration: DUR, fps: FPS };
+const EASE = "cubic-bezier(.22,.8,.24,1)", INOUT = "cubic-bezier(.65,0,.35,1)", LIN = "linear";
+const QS = new URLSearchParams(location.search);
+const SOON = QS.get("soon") === "1";              // the "coming soon" tag under "AI agent"
+const stage = document.getElementById("stage");
+const anims = [], hooks = [];
+function K(el, prop, kfs) {
+  const fr = kfs.map(([t, v, e]) => ({ [prop]: v, offset: Math.max(0, Math.min(1, t / DUR)), easing: e || EASE }));
+  for (let i = 1; i < fr.length; i++) if (fr[i].offset < fr[i - 1].offset) throw new Error("keyframes out of order: " + prop + " @" + kfs[i][0]);
+  if (fr[0].offset > 0) fr.unshift({ [prop]: fr[0][prop], offset: 0, easing: LIN });
+  if (fr[fr.length - 1].offset < 1) fr.push({ [prop]: fr[fr.length - 1][prop], offset: 1 });
+  const a = el.animate(fr, { duration: DUR * 1000, fill: "both", easing: LIN });
+  a.pause(); anims.push(a); return a;
+}
+window.seek = function (t) {
+  t = Math.max(0, Math.min(DUR - 1e-4, +t || 0));
+  for (const a of anims) a.currentTime = t * 1000;
+  for (const h of hooks) h(t);
+};
+function $(parent, cls, html, css) {
+  const d = document.createElement("div");
+  if (cls) d.className = cls; if (html != null) d.innerHTML = html; if (css) d.style.cssText = css;
+  parent.appendChild(d); return d;
+}
+const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const fmt = n => Math.round(n).toLocaleString("en-US");
+function scene(t0, t1, xf = 0.5) {
+  const s = $(stage, "scene"), a = Math.max(0, t0 - xf / 2), b = Math.min(DUR, t1 + xf / 2);
+  K(s, "opacity", [[a, 0, LIN], [t0 + xf / 2, 1, LIN], [t1 - xf / 2, 1, LIN], [b, t1 >= DUR ? 1 : 0]]);
+  K(s, "visibility", [[0, "hidden"], [a, "hidden"], [a, "visible"], [b, "visible"], [b, t1 >= DUR ? "visible" : "hidden"]]);
+  return s;
+}
+/* fade + rise in at tin, fade out at tout (null = stays) */
+function show(e, tin, tout, o = {}) {
+  const d = o.d || 0.45, dy = o.dy == null ? 26 : o.dy, dx = o.dx || 0;
+  const kf = [[tin, 0], [tin + d, 1]];
+  if (tout != null) kf.push([tout - 0.3, 1, LIN], [tout, 0]);
+  K(e, "opacity", kf);
+  if (dy || dx) K(e, "translate", [[tin, dx + "px " + dy + "px"], [tin + d * 1.4, "0px 0px"]]);
+  if (o.s) K(e, "scale", [[tin, String(o.s)], [tin + d * 1.4, "1"]]);
+  return e;
+}
+function count(e, t0, t1, to, suffix = "") { hooks.push(t => { const s = t < t0 ? "" : fmt(to * easeOut(clamp((t - t0) / (t1 - t0)))) + suffix; if (e._s !== s) { e.textContent = s; e._s = s; } }); }
+
+const ICON = {
+  clip: '<svg viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>',
+  spark: '<svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  cursor: '<svg width="30" height="30" viewBox="0 0 24 24"><path d="M4 2.5l15.5 8.3-6.6 1.7-2.3 6.9z" fill="#10131c" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+};
+function logo(parent, css) { return $(parent, "logo", '<div class="mark">' + ICON.clip + '</div><div><div class="wm">SO Portal</div><div class="ws">Sales Order Portal</div></div>', css); }
+
+/* scene starts and voice starts (seconds); the audio plan uses the same V */
+const S = [0, 13.0, 26.3, 44.3, 59.7, 72.3, 80.4, 88.9, 97.5];
+const V = [0.9, 13.5, 26.8, 44.8, 60.2, 72.8, 80.9, 89.5];
+window.VOICE = V;
+
+/* ------------------------------------------------------------------ the app view: real screenshots + camera */
+let MAN = {};                                   // shot file -> boxes (from shots/manifest.json)
+const B = (file, name) => { const b = (MAN[file] || {})[name]; if (!b) throw new Error("no box " + name + " in " + file); return b; };
+function App(parent) {
+  const W = 1440, H = 810;
+  const frame = $(parent, "app"), world = $(frame, "world"), layer = $(world, ""), over = $(world, "over");
+  const api = {
+    frame, world, over,
+    /* [[t, x, y, scale, radius, ease]] : where the 1440x810 view sits on the 1920x1080 stage (scale 4/3 = full frame) */
+    place(k) {
+      K(frame, "transform", k.map(([t, x, y, s, r, e]) => [t, "translate(" + x + "px," + y + "px) scale(" + s + ")", e || INOUT]));
+      K(frame, "borderRadius", k.map(([t, x, y, s, r, e]) => [t, (r || 0) + "px", e || INOUT]));
+      return api;
+    },
+    /* [[t, file, fade]] : the screenshot shown from t on (cross-fades over the one before) */
+    shots(seq) {
+      seq.forEach(([t, f, d = 0.35], i) => {
+        const im = new Image(); im.src = "shots/" + f; im.className = "shot"; layer.appendChild(im);
+        const kf = i === 0 ? [[0, 1, LIN]] : [[t, 0, LIN], [t + d, 1, LIN]];
+        const n = seq[i + 1];
+        if (n) { const nd = n[2] == null ? 0.35 : n[2]; kf.push([n[0] + nd, 1, LIN], [n[0] + nd + 0.02, 0, LIN]); }
+        K(im, "opacity", kf);
+      });
+      return api;
+    },
+    /* [[t, box or null, zoom, ease]] : the camera centres the box at that zoom (null = whole view) */
+    cam(k) {
+      const whole = [0, 0, W, H];
+      const pts = k.map(([t, b, z, e]) => ({ t, b, z0: b ? (z || 1) : 1, e }));
+      pts.forEach((q, i) => {                      // a hold (the same target twice in a row) drifts in slowly, so no frame is dead
+        const p = pts[i - 1]; q.z = q.z0;
+        if (p && p.b === q.b && p.z0 === q.z0 && q.t - p.t > 0.8) { q.z = p.z * (1 + Math.min(0.03, 0.007 * (q.t - p.t))); p.e = LIN; }
+      });
+      K(world, "transform", pts.map(({ t, b, z, e }) => {
+        b = b || whole;
+        let tx = W / 2 - z * (b[0] + b[2] / 2), ty = H / 2 - z * (b[1] + b[3] / 2);
+        tx = Math.min(0, Math.max(W - z * W, tx)); ty = Math.min(0, Math.max(H - z * H, ty));
+        return [t, "translate(" + tx.toFixed(2) + "px," + ty.toFixed(2) + "px) scale(" + z.toFixed(4) + ")", e || INOUT];
+      }));
+      return api;
+    },
+    hl(b, tin, tout, o = {}) {
+      const p = o.pad == null ? 5 : o.pad;
+      const d = $(over, "hl" + (o.below ? " below" : "") + (o.big ? " big" : ""), o.label ? "<span>" + o.label + "</span>" : "", "left:" + (b[0] - p) + "px;top:" + (b[1] - p) + "px;width:" + (b[2] + 2 * p) + "px;height:" + (b[3] + 2 * p) + "px");
+      K(d, "opacity", [[tin, 0], [tin + 0.22, 1], [tout - 0.25, 1, LIN], [tout, 0]]);
+      K(d, "scale", [[tin, "1.07"], [tin + 0.4, "1"]]);
+      return api;
+    },
+    patch(file, sb, db, tin, tout) {
+      const d = $(over, "", "", "position:absolute;overflow:hidden;left:" + db[0] + "px;top:" + db[1] + "px;width:" + sb[2] + "px;height:" + sb[3] + "px");
+      const im = new Image(); im.src = "shots/" + file; im.className = "shot"; im.style.cssText = "left:" + (-sb[0]) + "px;top:" + (-sb[1]) + "px"; d.appendChild(im);
+      K(d, "opacity", [[tin, 0, LIN], [tin + 0.15, 1, LIN], [tout - 0.2, 1, LIN], [tout, 0]]);
+      return api;
+    },
+    spot(b, tin, tout, pad = 8) {
+      const d = $(over, "spot", "", "left:" + (b[0] - pad) + "px;top:" + (b[1] - pad) + "px;width:" + (b[2] + 2 * pad) + "px;height:" + (b[3] + 2 * pad) + "px");
+      K(d, "opacity", [[tin, 0], [tin + 0.35, 1], [tout - 0.3, 1, LIN], [tout, 0]]);
+      return api;
+    },
+    /* [[t, x, y]] : the pointer's path */
+    cursor(p) {
+      const c = $(over, "cursor", ICON.cursor), t0 = p[0][0], t1 = p[p.length - 1][0];
+      K(c, "translate", p.map(([t, x, y]) => [t, x + "px " + y + "px", INOUT]));
+      K(c, "opacity", [[t0, 0, LIN], [t0 + 0.2, 1, LIN], [t1 + 0.45, 1, LIN], [t1 + 0.7, 0]]);
+      return api;
+    },
+    click(t, x, y) {
+      const r = $(over, "ripple", "", "left:" + x + "px;top:" + y + "px");
+      K(r, "scale", [[t, "0.25"], [t + 0.5, "1.7"]]);
+      K(r, "opacity", [[t - 0.02, 0, LIN], [t, 0.95, LIN], [t + 0.5, 0]]);
+      return api;
+    },
+    /* a file being dragged: [[t, x, y]] then dropped (shrinks away) at the last point */
+    file(name, sub, p, o = {}) {
+      const c = $(over, "fchip" + (o.big ? " big" : ""), '<span class="xl">X</span><div>' + esc(name) + (sub ? "<small>" + esc(sub) + "</small>" : "") + "</div>"), t0 = p[0][0], t1 = p[p.length - 1][0];
+      K(c, "translate", p.map(([t, x, y]) => [t, (x + 14) + "px " + (y + 16) + "px", INOUT]));
+      K(c, "opacity", [[t0, 0, LIN], [t0 + 0.2, 1, LIN], [t1 + 0.05, 1, LIN], [t1 + 0.35, 0]]);
+      K(c, "scale", [[t1 + 0.05, "1"], [t1 + 0.35, "0.6"]]);
+      return api;
+    },
+  };
+  return api;
+}
+function cap(parent, html, tin, tout) { return show($(parent, "cap", html), tin, tout, { dy: 20 }); }
+const mid = b => [b[0] + b[2] / 2, b[1] + b[3] / 2];
+
+/* ------------------------------------------------------------------ scene 1: every customer, a different file */
+function scene1() {
+  const sc = scene(S[0], S[1]), v = V[0];
+  const h1 = $(sc, "h1", "Every customer sends orders differently."); show(h1, v - 0.1, 6.15);
+  const p1 = $(sc, "h2", "A different file."); show(p1, v + 2.62, 6.15);
+  const p2 = $(sc, "h2", "A different layout.", "left:520px"); show(p2, v + 3.86, 6.15);
+  const h1b = $(sc, "h1", "Every time, someone rebuilds it as a sales order."); show(h1b, v + 5.3, null);
+  const p3 = $(sc, "h2", "Line by line."); show(p3, v + 9.2, null);
+  const p4 = $(sc, "h2", "By hand.", "left:430px"); show(p4, v + 10.66, null);
+
+  const TINT = "#d5e4f7", GRN = "#cdebd9", AMB = "#fae3b4", NVY = "#c5d0ee";
+  const cards = [
+    ["Amazon", "Order commit file · .xlsx", 110, 352, -5, [[0, 0, 280, 14, NVY], [0, 18, 280, 94, TINT], [196, 18, 42, 94, GRN]]],
+    ["Dunnes Stores", "Order commit file · .xlsx", 455, 420, 3, [[0, 0, 132, 48, TINT], [148, 0, 132, 48, GRN], [0, 62, 132, 50, AMB], [148, 62, 132, 50, TINT]]],
+    ["Walmart", "AEX file · .xlsx", 800, 344, -2, [[0, 0, 84, 112, AMB], [96, 0, 184, 28, TINT], [96, 42, 184, 28, TINT], [96, 84, 184, 28, TINT]]],
+    ["Uniqlo", "Order lists · .xls + .xlsx", 1145, 428, 4, [[0, 0, 280, 26, GRN], [0, 38, 132, 74, TINT], [148, 38, 132, 74, AMB]]],
+    ["Quince", "Forecast file · .xlsx", 1490, 352, -4, [[0, 0, 150, 112, TINT], [160, 0, 34, 112, GRN], [202, 0, 34, 112, GRN], [244, 0, 34, 112, GRN]]],
+  ];
+  cards.forEach(([name, type, x, y, rot, blocks], i) => {
+    const c = $(sc, "fcard", '<div class="nm"><span class="xl">X</span>' + name + '</div><div class="ft"></div><div class="grid"></div>');
+    const ft = c.querySelector(".ft"), grid = c.querySelector(".grid");
+    const lab = $(ft, "", type); K(lab, "opacity", [[v + 2.7 + i * 0.09, 0], [v + 3.0 + i * 0.09, 1]]);
+    blocks.forEach(([bx, by, bw, bh, col], j) => {
+      const b = document.createElement("i"); b.style.cssText = "left:" + bx + "px;top:" + by + "px;width:" + bw + "px;height:" + bh + "px;background:" + col; grid.appendChild(b);
+      const t = v + 3.95 + i * 0.1 + j * 0.06;
+      K(b, "opacity", [[t, 0], [t + 0.3, 1]]); K(b, "scale", [[t, "0.7"], [t + 0.4, "1"]]);
+    });
+    const t0 = 0.25 + i * 0.16, from = [(i - 2) * 260 + x, 1120];
+    const tf = (px, py, r, s) => "translate(" + px + "px," + py + "px) rotate(" + r + "deg) scale(" + s + ")";
+    K(c, "transform", [[t0, tf(from[0], from[1], rot * 3, 0.9)], [t0 + 0.9, tf(x, y, rot, 1)], [v + 5.5, tf(x, y, rot, 1), INOUT], [v + 6.5, tf(110, 300 + i * 138, i % 2 ? 1.5 : -1.5, 0.6)]]);
+    K(c, "opacity", [[t0, 0, LIN], [t0 + 0.3, 1]]);
+  });
+
+  const sh = $(sc, "sheet", '<div class="bar"><b>Sales order</b><span class="badge"></span></div><div class="trow head"><span>Style</span><span>Colour</span><span>Size</span><span>In-store date</span><span>Quantity</span></div>');
+  show(sh, v + 5.8, null, { dx: 80, dy: 0, d: 0.6 });
+  const badge = sh.querySelector(".badge");
+  const ROWS = [["HQ272801A", "TRUE MEDIUM WASH", "XS(4/5)", "2027-03-29", "3,276"], ["HQ272801A", "TRUE MEDIUM WASH", "S(6/7)", "2027-03-29", "5,628"],
+    ["HQ272801A", "TRUE MEDIUM WASH", "M(8)", "2027-03-29", "7,836"], ["HQ272801A", "TRUE MEDIUM WASH", "L(10/12)", "2027-03-29", "5,064"], ["HQ272801A", "TRUE MEDIUM WASH", "XL(14/16)", "2027-03-29", "2,676"]];
+  const cells = ROWS.map(r => { const row = $(sh, "trow"); return r.map(() => { const s = document.createElement("span"); row.appendChild(s); return s; }); });
+  const R0 = v + 6.4, STEP = 1.1, CPS = 46;
+  hooks.push(t => {
+    let line = 1;
+    ROWS.forEach((r, i) => {
+      const t0 = R0 + i * STEP; let n = Math.floor((t - t0) * CPS), caret = false;
+      if (n >= 0) line = i + 1;
+      r.forEach((txt, j) => {
+        const k = clamp(n, 0, txt.length); n -= txt.length;
+        let h = esc(txt.slice(0, k));
+        if (!caret && t >= t0 && t < t0 + STEP && k < txt.length) { caret = true; if (Math.floor(t * 4) % 2 === 0 || k > 0) h += '<i class="caret"></i>'; }
+        const c = cells[i][j]; if (c._h !== h) { c.innerHTML = h; c._h = h; }
+      });
+    });
+    const s = "Typed by hand · line " + line + " of 283"; if (badge._s !== s) { badge.textContent = s; badge._s = s; }
+  });
+}
+
+/* ------------------------------------------------------------------ scene 3: the AI agent */
+function scene3() {
+  const sc = scene(S[2], S[3]), v = V[2], T0 = S[2];
+  const ha = $(sc, "h1", "At the heart of SO Portal", "left:0;width:1920px;text-align:center;top:150px;font-size:54px;color:#c9d8ff"); show(ha, v + 0.1, v + 3.0);
+  const hb = $(sc, "h1", "It reads the file like an <span class='sky'>experienced merchandiser</span>."); show(hb, v + 3.1, v + 6.75);
+  const hc = $(sc, "h1", "It understands the layout, <span class='sky'>whatever the format</span>."); show(hc, v + 6.75, v + 9.5);
+  const hd = $(sc, "h1", "And breaks the whole order down."); show(hd, v + 9.5, null);
+
+  /* the customer's file, scanned */
+  const src = $(sc, "srcw", '<img src="shots/src-walmart.png"><img class="q" src="shots/src-quince.png">');
+  K(src, "opacity", [[v + 3.45, 0], [v + 3.95, 1]]);
+  K(src, "translate", [[v + 3.45, "-70px 30px"], [v + 4.15, "0px 0px"], [v + 9.5, "0px 0px", INOUT], [v + 10.4, "0px 100px"]]);
+  K(src, "scale", [[v + 9.5, "1", INOUT], [v + 10.4, "0.5"]]);
+  K(src.querySelector(".q"), "opacity", [[v + 8.25, 0, LIN], [v + 8.65, 1, LIN], [v + 9.75, 1, LIN], [v + 10.15, 0]]);
+  const beam = $(src, "beam");
+  K(beam, "translate", [[v + 4.0, "0px -130px", LIN], [v + 5.3, "0px 640px", LIN], [v + 5.3, "0px -130px", LIN], [v + 6.6, "0px 640px"]]);
+  K(beam, "opacity", [[v + 3.95, 0, LIN], [v + 4.1, 1, LIN], [v + 6.5, 1, LIN], [v + 6.7, 0]]);
+  const f = 1120 / 1440;
+  const det = (b, label, col, tin, tout, r) => {
+    const d = $(src, "det" + (r ? " r" : ""), "<span>" + label + "</span>", "--c:" + col + ";left:" + b[0] * f + "px;top:" + b[1] * f + "px;width:" + b[2] * f + "px;height:" + b[3] * f + "px");
+    K(d, "opacity", [[tin, 0], [tin + 0.25, 1], [tout - 0.2, 1, LIN], [tout, 0]]); K(d, "scale", [[tin, "1.05"], [tin + 0.4, "1"]]);
+  };
+  det([47, 87, 240, 672], "Style", "#0056b3", v + 6.8, v + 8.3);
+  det([287, 87, 130, 672], "Colour", "#1e9a63", v + 7.05, v + 8.3);
+  det([417, 87, 361, 672], "Units by month", "#d97706", v + 7.3, v + 8.3);
+  det([778, 87, 562, 672], "Store quantities", "#7c3aed", v + 7.55, v + 8.3);
+  det([441, 87, 566, 672], "Style and colour", "#0056b3", v + 8.75, v + 9.8);
+  det([1199, 87, 192, 672], "Units by month", "#d97706", v + 8.95, v + 9.8, 1);
+
+  /* flow lines: file -> agent -> order */
+  const flow = document.createElementNS("http://www.w3.org/2000/svg", "svg"); flow.setAttribute("class", "flow abs"); sc.appendChild(flow);
+  flow.innerHTML = '<path d="M652 500 H 742"/><path d="M932 500 H 1004"/>';
+  K(flow, "opacity", [[v + 10.6, 0], [v + 11.1, 1]]);
+  flow.querySelectorAll("path").forEach(p => K(p, "strokeDashoffset", [[v + 10, "0", LIN], [S[3] + 1, "-420"]]));
+
+  /* the agent */
+  const ow = $(sc, "orbw");
+  K(ow, "translate", [[T0, "960px 470px"], [v + 2.9, "960px 470px", INOUT], [v + 3.8, "1570px 500px"], [v + 9.5, "1570px 500px", INOUT], [v + 10.4, "842px 500px"]]);
+  K(ow, "scale", [[T0, "0.5"], [T0 + 0.9, "1.3"], [v + 2.9, "1.3", INOUT], [v + 3.8, "0.95"], [v + 9.5, "0.95", INOUT], [v + 10.4, "0.72"]]);
+  K(ow, "opacity", [[T0, 0, LIN], [T0 + 0.5, 1]]);
+  for (let r = 0; r < 3; r++) {
+    const ring = $(ow, "ring"), ks = [], ko = [];
+    for (let t = T0 + r * 0.7; t < S[3] + 1; t += 2.1) { ks.push([t, "1", "cubic-bezier(.2,.6,.3,1)"], [t + 2.09, "2.1", LIN]); ko.push([t, 0.75, "cubic-bezier(.2,.6,.3,1)"], [t + 2.09, 0, LIN]); }
+    K(ring, "scale", ks); K(ring, "opacity", ko);
+  }
+  $(ow, "orb", ICON.spark);
+  const ol = $(ow, "orbl", "AI agent" + (SOON ? '<br><span class="soon">Coming soon</span>' : ""));
+  K(ol, "opacity", [[v + 1.75, 0], [v + 2.2, 1]]); K(ol, "translate", [[v + 1.75, "0px 20px"], [v + 2.4, "0px 0px"]]);
+
+  /* the order, broken down (real lines of the Walmart sample: style HQ272801A, in-store 2027-03-29, Store REPL) */
+  const pn = $(sc, "panel", '<div class="ph">Sales order lines &middot; Store REPL &middot; in-store 2027-03-29</div>'); show(pn, v + 10.45, null, { dx: 90, dy: 0, d: 0.6 });
+  $(pn, "kv", "<label>Style</label>", "top:66px"); $(pn, "kv", "<label>Colour</label>", "top:130px");
+  $(pn, "kv", "<label>Size</label>", "top:206px;height:40px"); $(pn, "kv", "<label style='width:auto'>Quantity</label>", "top:206px;height:40px;left:auto;right:36px");
+  show($(pn, "kv", '<span class="chip">HQ272801A</span>', "top:66px;left:174px"), v + 11.6, null, { dy: 14 });
+  show($(pn, "kv", '<span class="chip"><i class="sw"></i>TRUE MEDIUM WASH</span>', "top:130px;left:174px"), v + 12.62, null, { dy: 14 });
+  const SZ = [["XS(4/5)", 3276], ["S(6/7)", 5628], ["M(8)", 7836], ["L(10/12)", 5064], ["XL(14/16)", 2676], ["XXL(18)", 1800]];
+  SZ.forEach(([s, q], i) => {
+    const row = $(pn, "srow", '<span class="sz">' + s + '</span><span class="bw"><i></i></span><span class="q"></span>', "top:" + (250 + i * 54) + "px");
+    show(row, v + 13.5 + i * 0.11, null, { dy: 12, d: 0.35 });
+    const bar = row.querySelector("i"), t = v + 14.6 + i * 0.13;
+    K(bar, "scale", [[t, "0 1"], [t + 0.9, (q / 7836).toFixed(3) + " 1"]]);
+    count(row.querySelector(".q"), t, t + 0.9, q);
+  });
+  const tot = $(pn, "tot", "<span>Whole file: 283 order lines</span><b></b>"); show(tot, v + 15.9, null, { dy: 10 });
+  count(tot.querySelector("b"), v + 15.95, v + 16.4, 313072, " units");
+}
+
+/* ------------------------------------------------------------------ scene 8: close */
+function scene8() {
+  const sc = scene(S[7], S[8]), v = V[7];
+  const lg = logo(sc, "left:0;width:1920px;justify-content:center;top:250px"); show(lg, v - 0.25, null, { dy: 0, s: 0.86, d: 0.6 });
+  const t1 = $(sc, "h1", "From the customer's file", "left:0;width:1920px;text-align:center;top:486px;font-size:58px;color:#dfe8ff"); show(t1, v + 1.38, null);
+  const t2 = $(sc, "h1", "to a finished sales order.", "left:0;width:1920px;text-align:center;top:560px;font-size:58px;color:#dfe8ff"); show(t2, v + 2.74, null);
+  const t3 = $(sc, "h1", "Automatically.", "left:0;width:1920px;text-align:center;top:672px;font-size:104px;color:var(--sky)"); show(t3, v + 4.56, null, { s: 0.9, d: 0.55 });
+  const row = $(sc, "", "", "left:0;width:1920px;top:900px;display:flex;justify-content:center;gap:18px");
+  ["Amazon", "Dunnes Stores", "Walmart", "Uniqlo", "Quince"].forEach((n, i) => show($(row, "pill", n, "position:relative;font-size:26px;padding:9px 24px"), v + 5.5 + i * 0.1, null, { dy: 16 }));
+  const fo = document.createElement("div"); fo.id = "fadeout"; stage.appendChild(fo); K(fo, "opacity", [[DUR - 0.45, 0, LIN], [DUR, 1]]);
+}
+</script>
+<script src="scenes-app.js"></script>
+<script>
+"use strict";
+window.ready = (async () => {
+  try { const m = await (await fetch("shots/manifest.json")).json(); (m.shots || []).forEach(s => { MAN[s.file] = s.boxes || {}; }); } catch (e) { console.warn("no manifest", e); }
+  scene1();
+  if (window.scene2) scene2();
+  scene3();
+  ["scene4", "scene5", "scene6", "scene7"].forEach(n => { if (window[n]) window[n](); });
+  scene8();
+  await Promise.all(["400 20px Plex", "600 20px Plex", "400 20px PlexMono", "500 20px PlexMono"].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  await Promise.all([...document.images].map(i => i.decode().catch(() => { console.warn("image failed", i.src); })));
+  seek(+QS.get("t") || 0);
+})();
+/* preview in a browser (not used by the renderer): Space = play / pause with the voiceover, arrows = step 1 s */
+if (!QS.has("render")) window.ready.then(() => {
+  const fit = () => { const k = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = "scale(" + k + ")"; }; fit(); addEventListener("resize", fit);
+  const au = new Audio("out/voiceover.wav"); let t = +QS.get("t") || 0, playing = false, base = 0;
+  const hint = document.getElementById("hint");
+  const loop = () => { if (playing) { t = Math.min(DUR, (performance.now() - base) / 1000); seek(t); if (t >= DUR) playing = false; } hint.textContent = t.toFixed(2) + " s  (Space: play/pause, arrows: 1 s)"; requestAnimationFrame(loop); }; loop();
+  addEventListener("keydown", e => {
+    if (e.code === "Space") { playing = !playing; if (playing) { base = performance.now() - t * 1000; au.currentTime = t; au.play().catch(() => {}); } else au.pause(); e.preventDefault(); }
+    if (e.code === "ArrowRight" || e.code === "ArrowLeft") { t = clamp(t + (e.code === "ArrowRight" ? 1 : -1), 0, DUR); base = performance.now() - t * 1000; au.currentTime = t; seek(t); }
+  });
+});
+</script>
+</body>
+</html>

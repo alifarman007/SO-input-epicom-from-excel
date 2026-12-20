@@ -1,4 +1,5 @@
-"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio]) -> report."""
+"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio, account])
+-> report."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import dockers_so
 import dunnes_so
 import quince_so
 import so_builder
@@ -38,12 +40,18 @@ class Customer:
     # a customer whose file has no sizes (Quince): the sizes of the size ratio (% per size) the page asks for,
     # sent in the field 'size_ratio'; () for every other customer
     ratio_sizes: tuple[str, ...] = ()
+    # a customer that orders through several accounts (Dockers): the accounts that can be read now, (id, name), and
+    # the names of the ones that are coming; sent in the field 'account'; () for every other customer
+    accounts: tuple[tuple[str, str], ...] = ()
+    accounts_coming: tuple[str, ...] = ()
 
     def info(self) -> dict[str, Any]:
         """The entry in GET /api/customers."""
         return {"id": self.id, "name": self.name, "file": self.file, "file2": self.file2,
                 "extensions": list(self.extensions), "extra_fields": list(self.extra_fields),
-                "ratio_sizes": list(self.ratio_sizes) or None}
+                "ratio_sizes": list(self.ratio_sizes) or None,
+                "accounts": [{"id": i, "name": n} for i, n in self.accounts] or None,
+                "accounts_coming": list(self.accounts_coming) or None}
 
 
 CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
@@ -61,6 +69,10 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
              file2="Finished Goods Order List (sheet 'ExcelOut(PO)')"),
     Customer("quince", "Quince", "Forecast file (sheet 'Detail')", "a Quince forecast file", (".xlsx", ".xlsm", ".xls"),
              frozenset({"xlsx", "xls"}), (), f"quince-so {quince_so.__version__}", ratio_sizes=quince_so.DEFAULT_SIZES),
+    Customer("dockers", "Dockers", "Liverpool Order Commit file (sheet 'EPIC')",
+             "a Dockers Liverpool Order Commit file", (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}),
+             ("po", "upc"), f"dockers-so {dockers_so.__version__}", accounts=tuple(dockers_so.ACCOUNTS.items()),
+             accounts_coming=dockers_so.COMING_ACCOUNTS),
 )}
 READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
@@ -148,6 +160,31 @@ def parse_size_ratio(customer: Customer, value: str | None) -> dict[str, Any] | 
     except ValueError as exc:
         raise PortalError("BAD_REQUEST", f"The field 'size_ratio' is not valid JSON ({exc}).", 400, RATIO_HINT) from exc
     return ratio
+
+
+def parse_account(customer: Customer, value: str | None) -> str | None:
+    """The account sent in the field 'account', checked; None when the customer has no accounts.
+
+    Only for a customer with accounts (Dockers): empty means the default account. BAD_REQUEST for any other
+    customer when an account is sent, and for an account that is coming or unknown.
+    """
+    if not customer.accounts:
+        if value is None or not value.strip():
+            return None
+        raise PortalError("BAD_REQUEST", f"{customer.name} files have no accounts, so the field 'account' is not used "
+                                         "for them; it is for Dockers only.", 400,
+                          "Send the order file without account.")
+    try:
+        return dockers_so.parse_account(value)
+    except dockers_so.AccountError as exc:
+        raise _account_error(customer, exc) from exc
+
+
+def _account_error(customer: Customer, exc: Exception) -> PortalError:
+    usable = ", ".join(name for _, name in customer.accounts)
+    coming = ", ".join(customer.accounts_coming)
+    return PortalError("BAD_REQUEST", f"account: {exc}", 400,
+                       f"Use one of these accounts: {usable}. These are coming and cannot be used yet: {coming}.")
 
 
 def _both_hint(customer: Customer) -> str:
@@ -262,11 +299,13 @@ class Registry:
         return entries
 
     def run(self, customer_id: str, data: bytes, name: str, data2: bytes | None = None,
-            name2: str | None = None, size_ratio: dict[str, Any] | None = None) -> dict[str, Any]:
+            name2: str | None = None, size_ratio: dict[str, Any] | None = None,
+            account: str | None = None) -> dict[str, Any]:
         """The extractor's report (unchanged). Blocking: call it in a worker thread.
 
         ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo). ``size_ratio``: the size
-        ratio of a customer whose file has no sizes (Quince; see parse_size_ratio).
+        ratio of a customer whose file has no sizes (Quince; see parse_size_ratio). ``account``: the account of
+        a customer with accounts (Dockers; see parse_account).
         InputFileError -> INVALID_FILE, MasterDataError -> MASTER_DATA_ERROR; any other exception is
         raised as is (the caller turns it into INTERNAL_ERROR).
         """
@@ -285,7 +324,13 @@ class Registry:
                                                 raw_material_name=name, finished_goods_name=name2)
             if customer_id == "quince":
                 return quince_so.extract_orders(data, name=name, size_ratios=size_ratio)
+            if customer_id == "dockers":
+                return dockers_so.extract_orders(data, name=name, account=account)
             return walmart_so.extract_orders(data, name=name)
+        except dockers_so.AccountError as exc:      # (checked before, in parse_account; first: it is a DockersError)
+            error = _account_error(customer, exc)
+            error.customer, error.file = customer_id, shown
+            raise error from exc
         except quince_so.SizeRatioError as exc:     # (checked before, in parse_size_ratio)
             raise PortalError("BAD_REQUEST", f"size_ratio: {exc}", 400, RATIO_HINT, customer=customer_id,
                               file=shown) from exc
@@ -293,7 +338,7 @@ class Registry:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
                               file=name) from exc
         except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
-                uniqlo_so.UniqloError, quince_so.QuinceError) as exc:
+                uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError) as exc:
             hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
                     f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
             raise PortalError("INVALID_FILE", str(exc), 422, hint, customer=customer_id, file=shown) from exc

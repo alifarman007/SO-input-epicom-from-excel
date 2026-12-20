@@ -1,0 +1,1405 @@
+{
+ "viewport": [
+  1440,
+  810
+ ],
+ "scale": 2,
+ "shots": [
+  {
+   "file": "01-empty.png",
+   "title": "Sales Order page, no customer chosen",
+   "what": "The SO Portal Sales Order page just opened: the Customer choice (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince) and the drop zone for the order Excel file; no file yet.",
+   "boxes": {
+    "customer_control": [
+     305,
+     190,
+     460,
+     38
+    ],
+    "customer_label": [
+     305,
+     161,
+     62,
+     21
+    ],
+    "customer_hint": [
+     305,
+     236,
+     1082,
+     20
+    ],
+    "drop_zone": [
+     305,
+     274,
+     1082,
+     140
+    ],
+    "upload_card": [
+     280,
+     136,
+     1132,
+     302
+    ],
+    "server_ok": [
+     1244,
+     11,
+     102,
+     36
+    ],
+    "customer_amazon": [
+     308,
+     193,
+     84,
+     32
+    ],
+    "customer_dunnes": [
+     394,
+     193,
+     125,
+     32
+    ],
+    "customer_walmart": [
+     521,
+     193,
+     87,
+     32
+    ],
+    "customer_uniqlo": [
+     610,
+     193,
+     74,
+     32
+    ],
+    "customer_quince": [
+     686,
+     193,
+     77,
+     32
+    ]
+   }
+  },
+  {
+   "file": "02-walmart-selected.png",
+   "title": "Walmart chosen",
+   "what": "Walmart is selected in the Customer control; the hint names the expected file (AEX file, Store Summary + Pack Details sheets) and the drop zone waits for it.",
+   "boxes": {
+    "customer_control": [
+     305,
+     190,
+     460,
+     38
+    ],
+    "customer_label": [
+     305,
+     161,
+     62,
+     21
+    ],
+    "customer_hint": [
+     305,
+     236,
+     1082,
+     20
+    ],
+    "drop_zone": [
+     305,
+     274,
+     1082,
+     140
+    ],
+    "upload_card": [
+     280,
+     136,
+     1132,
+     302
+    ],
+    "server_ok": [
+     1244,
+     11,
+     102,
+     36
+    ],
+    "customer_amazon": [
+     308,
+     193,
+     84,
+     32
+    ],
+    "customer_dunnes": [
+     394,
+     193,
+     125,
+     32
+    ],
+    "customer_walmart": [
+     521,
+     193,
+     87,
+     32
+    ],
+    "customer_uniqlo": [
+     610,
+     193,
+     74,
+     32
+    ],
+    "customer_quince": [
+     686,
+     193,
+     77,
+     32
+    ]
+   }
+  },
+  {
+   "file": "03-walmart-result-top.png",
+   "title": "Walmart AEX file read",
+   "what": "Right after the upload: the file chip, the green PASS banner (order lines, units, styles, in-store dates, all checks passed) and the totals row.",
+   "boxes": {
+    "file_chip": [
+     305,
+     263,
+     1082,
+     62
+    ],
+    "file_name": [
+     320,
+     283,
+     595,
+     21
+    ],
+    "run_again": [
+     1279,
+     276,
+     93,
+     36
+    ],
+    "status_banner": [
+     280,
+     370,
+     1132,
+     76
+    ],
+    "status_title": [
+     333,
+     386,
+     1039,
+     22
+    ],
+    "status_msg": [
+     333,
+     410,
+     1039,
+     21
+    ],
+    "facts_row": [
+     280,
+     460,
+     1132,
+     125
+    ],
+    "fact_customer": [
+     281,
+     461,
+     254,
+     123
+    ],
+    "fact_file": [
+     536,
+     461,
+     322,
+     123
+    ],
+    "warnings": [
+     280,
+     599,
+     1132,
+     218
+    ],
+    "customer_control": [
+     305,
+     70,
+     460,
+     38
+    ],
+    "total_order_lines": [
+     859,
+     461,
+     137,
+     123
+    ],
+    "total_units": [
+     997,
+     461,
+     137,
+     123
+    ],
+    "total_styles": [
+     1136,
+     461,
+     137,
+     123
+    ],
+    "total_in_store_dates": [
+     1274,
+     461,
+     137,
+     123
+    ]
+   }
+  },
+  {
+   "file": "04-walmart-lines.png",
+   "title": "Order lines: style, colour, size, dates, quantity",
+   "what": "The order-lines table built from the AEX file: one line per PO / style / colour / size with in-store date, delivery date, quantity and file number columns.",
+   "boxes": {
+    "lines_table": [
+     280,
+     156,
+     1132,
+     567
+    ],
+    "header_row": [
+     281,
+     157,
+     1115,
+     40
+    ],
+    "first_row": [
+     281,
+     197,
+     1115,
+     40
+    ],
+    "select_all_box": [
+     297,
+     170,
+     16,
+     16
+    ],
+    "file_no_header": [
+     1296,
+     157,
+     100,
+     40
+    ],
+    "quantity_cell": [
+     1185,
+     197,
+     111,
+     40
+    ],
+    "search_box": [
+     280,
+     108,
+     316,
+     36
+    ],
+    "lines_view_switch": [
+     606,
+     108,
+     342,
+     36
+    ],
+    "lines_caption": [
+     1005,
+     117,
+     240,
+     18
+    ],
+    "download_excel": [
+     1258,
+     108,
+     154,
+     36
+    ],
+    "style_header": [
+     435,
+     157,
+     135,
+     40
+    ],
+    "colour_header": [
+     570,
+     157,
+     188,
+     40
+    ],
+    "size_header": [
+     758,
+     157,
+     148,
+     40
+    ],
+    "in_store_header": [
+     906,
+     157,
+     140,
+     40
+    ],
+    "delivery_date_header": [
+     1046,
+     157,
+     140,
+     40
+    ],
+    "quantity_header": [
+     1185,
+     157,
+     111,
+     40
+    ]
+   }
+  },
+  {
+   "file": "05-walmart-filter-open.png",
+   "title": "Excel-style filter on Colour",
+   "what": "The Colour column filter pop-up: a search box, Select all, and every colour value ticked with its line count, plus Clear filter / Cancel / OK.",
+   "boxes": {
+    "filter_popup": [
+     626,
+     194,
+     300,
+     437
+    ],
+    "filter_title": [
+     641,
+     207,
+     270,
+     20
+    ],
+    "filter_search": [
+     639,
+     234,
+     274,
+     36
+    ],
+    "filter_select_all": [
+     639,
+     278,
+     274,
+     32
+    ],
+    "filter_values": [
+     639,
+     312,
+     274,
+     255
+    ],
+    "filter_first_value": [
+     639,
+     315,
+     274,
+     32
+    ],
+    "filter_clear": [
+     639,
+     586,
+     77,
+     32
+    ],
+    "filter_cancel": [
+     797,
+     586,
+     66,
+     32
+    ],
+    "filter_ok": [
+     869,
+     586,
+     44,
+     32
+    ],
+    "filter_button": [
+     626,
+     166,
+     22,
+     22
+    ],
+    "colour_header": [
+     570,
+     157,
+     188,
+     40
+    ],
+    "lines_table": [
+     280,
+     156,
+     1132,
+     567
+    ]
+   }
+  },
+  {
+   "file": "06-walmart-filter-applied.png",
+   "title": "Filtered lines",
+   "what": "Only two colour values kept: the 'Filtered by' chip row above the table, the Colour heading marked as filtered and the shorter line count.",
+   "boxes": {
+    "lines_table": [
+     280,
+     156,
+     1132,
+     567
+    ],
+    "header_row": [
+     281,
+     157,
+     1115,
+     40
+    ],
+    "first_row": [
+     281,
+     197,
+     1115,
+     40
+    ],
+    "select_all_box": [
+     297,
+     170,
+     16,
+     16
+    ],
+    "file_no_header": [
+     1295,
+     157,
+     101,
+     40
+    ],
+    "quantity_cell": [
+     1183,
+     197,
+     113,
+     40
+    ],
+    "search_box": [
+     280,
+     72,
+     316,
+     36
+    ],
+    "lines_view_switch": [
+     606,
+     72,
+     342,
+     36
+    ],
+    "lines_caption": [
+     964,
+     72,
+     282,
+     36
+    ],
+    "download_excel": [
+     1258,
+     72,
+     154,
+     36
+    ],
+    "style_header": [
+     436,
+     157,
+     136,
+     40
+    ],
+    "colour_header": [
+     572,
+     157,
+     178,
+     40
+    ],
+    "size_header": [
+     751,
+     157,
+     150,
+     40
+    ],
+    "in_store_header": [
+     900,
+     157,
+     141,
+     40
+    ],
+    "delivery_date_header": [
+     1042,
+     157,
+     141,
+     40
+    ],
+    "quantity_header": [
+     1183,
+     157,
+     113,
+     40
+    ],
+    "chips_row": [
+     280,
+     118,
+     1132,
+     26
+    ],
+    "filter_chip": [
+     350,
+     118,
+     276,
+     26
+    ],
+    "filter_chip_remove": [
+     600,
+     119,
+     24,
+     24
+    ],
+    "clear_all_filters": [
+     636,
+     122,
+     47,
+     20
+    ]
+   }
+  },
+  {
+   "file": "07-walmart-select-lines.png",
+   "title": "All lines selected",
+   "what": "Every line is selected (header box ticked, rows highlighted); the File numbers card offers Calculate delivery date, the file-number picker, Assign, Remove file no and Clear selection.",
+   "boxes": {
+    "assign_card": [
+     280,
+     16,
+     1132,
+     212
+    ],
+    "assign_title": [
+     301,
+     35,
+     799,
+     24
+    ],
+    "buyer_input": [
+     1158,
+     35,
+     150,
+     36
+    ],
+    "assign_progress": [
+     301,
+     94,
+     1090,
+     20
+    ],
+    "selection_text": [
+     301,
+     143,
+     1090,
+     20
+    ],
+    "calc_delivery_btn": [
+     301,
+     172,
+     177,
+     36
+    ],
+    "file_pick": [
+     486,
+     172,
+     260,
+     36
+    ],
+    "assign_btn": [
+     754,
+     172,
+     72,
+     36
+    ],
+    "remove_file_no_btn": [
+     834,
+     172,
+     124,
+     36
+    ],
+    "clear_selection_btn": [
+     967,
+     172,
+     125,
+     36
+    ],
+    "lines_table": [
+     280,
+     289,
+     1132,
+     567
+    ],
+    "header_row": [
+     281,
+     290,
+     1115,
+     40
+    ],
+    "select_all_box": [
+     297,
+     303,
+     16,
+     16
+    ],
+    "first_row": [
+     281,
+     330,
+     1115,
+     40
+    ]
+   }
+  },
+  {
+   "file": "08-walmart-days-gap.png",
+   "title": "Delivery date = in-store date - days gap",
+   "what": "The delivery-date pop-up: one row per in-store date of the selected lines, days gap 80 by default and the delivery date it gives, with Cancel / OK.",
+   "boxes": {
+    "gap_dialog": [
+     470,
+     224,
+     500,
+     363
+    ],
+    "gap_title": [
+     495,
+     246,
+     450,
+     24
+    ],
+    "gap_note": [
+     495,
+     272,
+     450,
+     20
+    ],
+    "gap_table": [
+     495,
+     306,
+     450,
+     206
+    ],
+    "gap_header": [
+     495,
+     306,
+     450,
+     22
+    ],
+    "gap_first_row": [
+     495,
+     328,
+     450,
+     46
+    ],
+    "gap_days_input": [
+     689,
+     332,
+     64,
+     36
+    ],
+    "gap_delivery_cell": [
+     775,
+     328,
+     170,
+     46
+    ],
+    "gap_cancel": [
+     761,
+     530,
+     88,
+     36
+    ],
+    "gap_ok": [
+     857,
+     530,
+     88,
+     36
+    ]
+   }
+  },
+  {
+   "file": "09-walmart-delivery-set.png",
+   "title": "Delivery dates and file numbers on every line",
+   "what": "After OK and Assign: the progress bar says every line has a file number, and each line shows its in-store date, the calculated delivery date (80 days earlier) and file number EPVN-01864.",
+   "boxes": {
+    "lines_table": [
+     280,
+     272,
+     1132,
+     567
+    ],
+    "header_row": [
+     281,
+     273,
+     1115,
+     40
+    ],
+    "first_row": [
+     281,
+     313,
+     1115,
+     40
+    ],
+    "select_all_box": [
+     297,
+     286,
+     16,
+     16
+    ],
+    "file_no_header": [
+     1263,
+     273,
+     133,
+     40
+    ],
+    "quantity_cell": [
+     1155,
+     313,
+     107,
+     40
+    ],
+    "search_box": [
+     280,
+     224,
+     316,
+     36
+    ],
+    "lines_view_switch": [
+     606,
+     224,
+     342,
+     36
+    ],
+    "lines_caption": [
+     1005,
+     233,
+     240,
+     18
+    ],
+    "download_excel": [
+     1258,
+     224,
+     154,
+     36
+    ],
+    "style_header": [
+     431,
+     273,
+     130,
+     40
+    ],
+    "colour_header": [
+     561,
+     273,
+     182,
+     40
+    ],
+    "size_header": [
+     743,
+     273,
+     143,
+     40
+    ],
+    "in_store_header": [
+     886,
+     273,
+     135,
+     40
+    ],
+    "delivery_date_header": [
+     1020,
+     273,
+     135,
+     40
+    ],
+    "quantity_header": [
+     1155,
+     273,
+     107,
+     40
+    ],
+    "assign_card": [
+     280,
+     -62,
+     1132,
+     272
+    ],
+    "assign_progress": [
+     301,
+     16,
+     1090,
+     20
+    ],
+    "selection_text": [
+     301,
+     65,
+     1090,
+     20
+    ],
+    "calc_delivery_btn": [
+     301,
+     94,
+     177,
+     36
+    ],
+    "file_pick": [
+     486,
+     94,
+     260,
+     36
+    ],
+    "assign_btn": [
+     754,
+     94,
+     72,
+     36
+    ],
+    "remove_file_no_btn": [
+     834,
+     94,
+     124,
+     36
+    ],
+    "clear_selection_btn": [
+     967,
+     94,
+     125,
+     36
+    ],
+    "file_no_cell": [
+     1263,
+     313,
+     133,
+     40
+    ],
+    "delivery_date_cell": [
+     1020,
+     313,
+     135,
+     40
+    ]
+   }
+  },
+  {
+   "file": "10-walmart-json.png",
+   "title": "JSON for the ERP",
+   "what": "The JSON tab: the sales-order lines as JSON with delivery_date, in_store_date and file_no on each line, and the Copy JSON / Download JSON buttons.",
+   "boxes": {
+    "tabs": [
+     280,
+     56,
+     208,
+     38
+    ],
+    "tab_json": [
+     421,
+     59,
+     64,
+     32
+    ],
+    "json_tools": [
+     280,
+     108,
+     1132,
+     36
+    ],
+    "copy_json": [
+     280,
+     108,
+     101,
+     36
+    ],
+    "download_json": [
+     389,
+     108,
+     134,
+     36
+    ],
+    "json_block": [
+     280,
+     156,
+     1132,
+     567
+    ],
+    "json_key_delivery_date": [
+     344,
+     286,
+     112,
+     16
+    ],
+    "json_key_in_store_date": [
+     344,
+     306,
+     112,
+     16
+    ],
+    "json_key_file_no": [
+     344,
+     346,
+     68,
+     16
+    ],
+    "json_key_quantity": [
+     344,
+     326,
+     75,
+     16
+    ],
+    "json_key_colour": [
+     344,
+     246,
+     60,
+     16
+    ],
+    "json_key_size": [
+     344,
+     266,
+     45,
+     16
+    ],
+    "json_key_style": [
+     344,
+     226,
+     52,
+     16
+    ]
+   }
+  },
+  {
+   "file": "11-quince-selected.png",
+   "title": "Quince chosen",
+   "what": "A fresh page with Quince selected in the Customer control; the hint names the expected forecast file and the drop zone waits for it.",
+   "boxes": {
+    "customer_control": [
+     305,
+     190,
+     460,
+     38
+    ],
+    "customer_label": [
+     305,
+     161,
+     62,
+     21
+    ],
+    "customer_hint": [
+     305,
+     236,
+     1082,
+     20
+    ],
+    "drop_zone": [
+     305,
+     274,
+     1082,
+     140
+    ],
+    "upload_card": [
+     280,
+     136,
+     1132,
+     302
+    ],
+    "server_ok": [
+     1244,
+     11,
+     102,
+     36
+    ],
+    "customer_amazon": [
+     308,
+     193,
+     84,
+     32
+    ],
+    "customer_dunnes": [
+     394,
+     193,
+     125,
+     32
+    ],
+    "customer_walmart": [
+     521,
+     193,
+     87,
+     32
+    ],
+    "customer_uniqlo": [
+     610,
+     193,
+     74,
+     32
+    ],
+    "customer_quince": [
+     686,
+     193,
+     77,
+     32
+    ]
+   }
+  },
+  {
+   "file": "12-quince-ratio-empty.png",
+   "title": "Size ratio % card",
+   "what": "The Quince forecast has no sizes, so the page asks for the buyer's size ratio: one row per style with its units, a box per size and an All styles row.",
+   "boxes": {
+    "ratio_card": [
+     280,
+     16,
+     1132,
+     938
+    ],
+    "ratio_title": [
+     301,
+     35,
+     1090,
+     24
+    ],
+    "ratio_sub": [
+     301,
+     61,
+     860,
+     39
+    ],
+    "ratio_table": [
+     301,
+     114,
+     844,
+     727
+    ],
+    "ratio_header": [
+     301,
+     114,
+     844,
+     28
+    ],
+    "ratio_all_styles_row": [
+     301,
+     142,
+     844,
+     50
+    ],
+    "ratio_first_style_row": [
+     301,
+     192,
+     844,
+     50
+    ],
+    "ratio_first_input": [
+     585,
+     150,
+     58,
+     32
+    ],
+    "ratio_total_col": [
+     1069,
+     114,
+     76,
+     28
+    ]
+   }
+  },
+  {
+   "file": "13-quince-ratio-filled.png",
+   "title": "Ratio typed: totals 100%",
+   "what": "The size ratio typed once in the All styles row (XS 10%, S 20%, M 25%, L 20%, XL 15%, XXL 6%, XXXL 4%) fills every style; each row totals 100%, ready to Calculate.",
+   "boxes": {
+    "ratio_card": [
+     280,
+     16,
+     1132,
+     938
+    ],
+    "ratio_title": [
+     301,
+     35,
+     1090,
+     24
+    ],
+    "ratio_sub": [
+     301,
+     61,
+     860,
+     39
+    ],
+    "ratio_table": [
+     301,
+     114,
+     844,
+     727
+    ],
+    "ratio_header": [
+     301,
+     114,
+     844,
+     28
+    ],
+    "ratio_all_styles_row": [
+     301,
+     142,
+     844,
+     50
+    ],
+    "ratio_first_style_row": [
+     301,
+     192,
+     844,
+     50
+    ],
+    "ratio_first_input": [
+     585,
+     150,
+     58,
+     32
+    ],
+    "ratio_total_col": [
+     1069,
+     114,
+     76,
+     28
+    ]
+   }
+  },
+  {
+   "file": "13b-quince-ratio-calculate.png",
+   "title": "Ready to Calculate",
+   "what": "Bottom of the Size ratio % card: every style at 100%, the status line ('13 of 13 styles have a size ratio. Press Calculate.') and the Clear / Calculate buttons.",
+   "boxes": {
+    "ratio_card": [
+     280,
+     -168,
+     1132,
+     938
+    ],
+    "ratio_table": [
+     301,
+     -70,
+     844,
+     727
+    ],
+    "ratio_all_styles_row": [
+     301,
+     -42,
+     844,
+     50
+    ],
+    "ratio_first_style_row": [
+     301,
+     8,
+     844,
+     50
+    ],
+    "ratio_status": [
+     301,
+     723,
+     912,
+     20
+    ],
+    "ratio_clear": [
+     1229,
+     715,
+     64,
+     36
+    ],
+    "ratio_calculate": [
+     1301,
+     715,
+     90,
+     36
+    ]
+   }
+  },
+  {
+   "file": "14-quince-result.png",
+   "title": "Quantity per size, calculated",
+   "what": "The Quince order lines after Calculate: each colour's units split into whole units per size by the typed ratio.",
+   "boxes": {
+    "lines_table": [
+     280,
+     157,
+     1132,
+     567
+    ],
+    "header_row": [
+     281,
+     158,
+     1115,
+     40
+    ],
+    "first_row": [
+     281,
+     197,
+     1115,
+     40
+    ],
+    "select_all_box": [
+     297,
+     170,
+     16,
+     16
+    ],
+    "file_no_header": [
+     1262,
+     158,
+     134,
+     40
+    ],
+    "quantity_cell": [
+     1113,
+     197,
+     150,
+     40
+    ],
+    "search_box": [
+     280,
+     109,
+     316,
+     36
+    ],
+    "lines_view_switch": [
+     606,
+     109,
+     342,
+     36
+    ],
+    "lines_caption": [
+     1013,
+     118,
+     233,
+     18
+    ],
+    "download_excel": [
+     1258,
+     109,
+     154,
+     36
+    ],
+    "style_header": [
+     313,
+     158,
+     160,
+     40
+    ],
+    "colour_header": [
+     473,
+     158,
+     339,
+     40
+    ],
+    "size_header": [
+     812,
+     158,
+     113,
+     40
+    ],
+    "delivery_date_header": [
+     925,
+     158,
+     188,
+     40
+    ],
+    "quantity_header": [
+     1113,
+     158,
+     150,
+     40
+    ]
+   }
+  },
+  {
+   "file": "15-quince-result-top.png",
+   "title": "Quince result: status and totals",
+   "what": "Top of the Quince result after Calculate: the file chip, the status banner and the totals row.",
+   "boxes": {
+    "file_chip": [
+     305,
+     263,
+     1082,
+     62
+    ],
+    "file_name": [
+     320,
+     283,
+     185,
+     21
+    ],
+    "run_again": [
+     1279,
+     276,
+     93,
+     36
+    ],
+    "status_banner": [
+     280,
+     370,
+     1132,
+     76
+    ],
+    "status_title": [
+     333,
+     386,
+     861,
+     22
+    ],
+    "status_msg": [
+     333,
+     410,
+     861,
+     21
+    ],
+    "facts_row": [
+     280,
+     460,
+     1132,
+     94
+    ],
+    "fact_customer": [
+     281,
+     461,
+     254,
+     92
+    ],
+    "fact_file": [
+     536,
+     461,
+     322,
+     92
+    ],
+    "customer_control": [
+     305,
+     70,
+     460,
+     38
+    ],
+    "total_order_lines": [
+     859,
+     461,
+     137,
+     92
+    ],
+    "total_units": [
+     997,
+     461,
+     137,
+     92
+    ],
+    "total_styles": [
+     1136,
+     461,
+     137,
+     92
+    ],
+    "total_delivery_dates": [
+     1274,
+     461,
+     137,
+     92
+    ],
+    "ratio_card": [
+     280,
+     619,
+     1132,
+     938
+    ]
+   }
+  }
+ ]
+}

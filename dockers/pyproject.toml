@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dockers-so"
+dynamic = ["version"]
+description = "Quantity per PO / style / UPC / colour / size / delivery date from a Dockers order file (Liverpool: sheet EPIC), as JSON"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-calamine>=0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[project.scripts]
+dockers-so = "dockers_so.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "dockers_so._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

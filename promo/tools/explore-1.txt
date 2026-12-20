@@ -1,0 +1,97 @@
+div.page-head
+  h1
+  p.sub "Customer order Excel → order lines (JSON) for the ERP"
+section#upload.card.upload.has-file
+  fieldset#customer-set.field
+    legend.label "Customer"
+    div#customer-options.seg
+      label.seg-option "Amazon"
+      label.seg-option "Dunnes Stores"
+      label.seg-option "Walmart"
+      label.seg-option "Uniqlo"
+      label.seg-option "Quince"
+    p#customer-hint.hint "Expected: AEX file (Store Summary + Pack Details sheets)"
+  div#drop.drop
+    svg
+    span#drop-title.drop-title "Drop the Excel file here, or click to choose"
+      span.link "click to choose"
+    span#drop-types.drop-types ".xlsx · .xlsm · up to 50 MB"
+  div#file-row.file-row
+    div.file-meta
+      span#file-name.file-name "FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xls"
+      span#file-size.file-size "171 KB"
+    div.file-actions
+      button#run-again.btn "Run again"
+section#result-area.result-area
+  div#banner.banner.banner-pass
+    span.banner-icon "✓"
+    div.banner-body
+      p.banner-title "PASS — ready for the ERP"
+      p.banner-msg "283 order lines, 313,072 units, 16 styles, 4 in-store dates (2027-03-15 to 2027-"
+  div#result
+    dl.facts
+      div.fact.fact-customer
+        dt
+        dd
+      div.fact.fact-file
+        dt
+        dd
+      div.fact.fact-num
+        dt
+        dd
+      div.fact.fact-num
+        dt
+        dd
+      div.fact.fact-num
+        dt
+        dd
+      div.fact.fact-num
+        dt
+        dd
+    div.problems
+      details.group.group-warn
+        summary "Warnings (2)"
+        ul.issues
+    div.views
+      div.tabs
+        button#tab-lines.tab "Order lines (283)"
+        button#tab-json.tab "JSON"
+      div#panel-lines.panel
+        section.card.assign
+          div.assign-head
+            div.assign-title
+              h2#assign-title "File numbers"
+              div.assign-sub
+            div.buyer
+              label.buyer-label "Buyer"
+              input#buyer-input.input.buyer-input
+              button.btn "Reload"
+          div.assign-progress
+            div.bar.assign-bar
+              span.bar-fill
+            p.assign-progress-text "0 of 283 lines have a file number · 283 to go"
+          div.assign-row
+            p.assign-selection "Select lines in the table: click a line, Shift+click for a range, or the box in "
+            div.assign-actions
+              button.btn "Calculate delivery date"
+              div.pick
+                input#file-pick.input.pick-input
+              button.btn.btn-primary "Assign"
+              button.btn "Remove file no"
+              button.btn.btn-quiet "Clear selection"
+        div.lines-tools
+          div.lines-find
+            input.filter
+            div.seg.seg-sm
+              label.seg-option "All (283)"
+              label.seg-option "Without file no (283)"
+              label.seg-option "With file no (0)"
+          div.lines-out
+            span.caption "Showing 283 of 283 lines · 313,072 units"
+            button.btn.btn-excel "Download Excel"
+            span.excel-status
+        div.table-wrap
+          table.grid.grid-select
+            thead
+            tbody
+footer.foot

@@ -1,0 +1,117 @@
+SO Portal 1.0.0: open http://127.0.0.1:8011  (API docs: http://127.0.0.1:8011/docs). Press Ctrl+C to stop.
+INFO:     Started server process [15636]
+INFO:     Waiting for application startup.
+2026-12-18 11:13:36,713 INFO so_portal: Amazon master data loaded: 11,675 C-ASINs from Amazon ASIN Master Data 12-10.xlsx
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8011 (Press CTRL+C to quit)
+2026-12-18 11:13:39,699 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.02s
+INFO:     127.0.0.1:54859 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54865 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54865 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54866 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54865 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54865 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54866 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54866 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54866 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:13:59,961 INFO so_portal: extract customer=walmart file='FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xlsx' bytes=175138 result=PASS lines=283 units=313072 time=0.48s
+INFO:     127.0.0.1:54865 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+2026-12-18 11:14:00,106 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.01s
+INFO:     127.0.0.1:54866 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55629 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55629 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55630 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55629 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55629 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55630 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55630 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55634 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55634 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55635 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55634 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55634 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55635 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55635 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55635 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:16:24,375 INFO so_portal: extract customer=walmart file='FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xlsx' bytes=175138 result=PASS lines=283 units=313072 time=0.15s
+INFO:     127.0.0.1:55634 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+2026-12-18 11:16:24,445 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:55635 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55643 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55643 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55644 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55643 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55643 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55644 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55644 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55644 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:17:14,754 INFO so_portal: extract customer=walmart file='FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xlsx' bytes=175138 result=PASS lines=283 units=313072 time=0.14s
+INFO:     127.0.0.1:55643 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+2026-12-18 11:17:14,793 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:55644 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62036 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62036 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62037 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62036 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62036 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62037 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62037 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62037 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:18:03,924 INFO so_portal: extract customer=walmart file='FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xlsx' bytes=175138 result=PASS lines=283 units=313072 time=0.26s
+INFO:     127.0.0.1:62036 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+2026-12-18 11:18:03,979 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:62037 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54950 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54950 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54951 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54950 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54950 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54951 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54951 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54951 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:18:54,375 INFO so_portal: extract customer=walmart file='FL 3250-WN CORE DENIM SHORT - 10105330 - EPIC DESIGNERS LTD 10 27 2026 Final.xlsx' bytes=175138 result=PASS lines=283 units=313072 time=0.17s
+INFO:     127.0.0.1:54950 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+2026-12-18 11:18:54,438 INFO so_portal: file-numbers customer=walmart buyer='Walmart' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:54951 - "GET /api/file-numbers?customer=walmart HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63333 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63333 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63334 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63335 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63335 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63334 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63334 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63334 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:19:10,284 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=CHECK FAILED lines=0 units=0 time=0.01s
+INFO:     127.0.0.1:63334 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63334 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:19:13,668 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=PASS lines=462 units=90388 time=0.01s
+2026-12-18 11:19:13,718 INFO so_portal: file-numbers customer=quince buyer='Quince' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:63334 - "GET /api/file-numbers?customer=quince HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51479 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51479 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:19:29,145 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=CHECK FAILED lines=0 units=0 time=0.00s
+INFO:     127.0.0.1:51478 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51478 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:19:32,639 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=PASS lines=462 units=90388 time=0.02s
+2026-12-18 11:19:32,691 INFO so_portal: file-numbers customer=quince buyer='Quince' result=OK count=8 time=0.00s
+INFO:     127.0.0.1:51478 - "GET /api/file-numbers?customer=quince HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51489 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51489 - "GET /static/plex-sans.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51490 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51489 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51489 - "GET /api/customers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51490 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51490 - "GET /static/plex-mono-400.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51490 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:19:59,629 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=CHECK FAILED lines=0 units=0 time=0.01s
+INFO:     127.0.0.1:51490 - "GET /static/plex-mono-500.woff2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51490 - "POST /api/extract HTTP/1.1" 200 OK
+2026-12-18 11:20:03,915 INFO so_portal: extract customer=quince file='F1-- Forecast Epic 1202.xlsx' bytes=24811 result=PASS lines=462 units=90388 time=0.01s
+2026-12-18 11:20:03,984 INFO so_portal: file-numbers customer=quince buyer='Quince' result=OK count=8 time=0.02s
+INFO:     127.0.0.1:51490 - "GET /api/file-numbers?customer=quince HTTP/1.1" 200 OK

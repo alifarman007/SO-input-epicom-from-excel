@@ -1,0 +1,25 @@
+div.page-head
+  h1
+  p.sub "Customer order Excel → order lines (JSON) for the ERP"
+section#upload.card.upload
+  fieldset#customer-set.field
+    legend.label "Customer"
+    div#customer-options.seg
+      label.seg-option "Amazon"
+      label.seg-option "Dunnes Stores"
+      label.seg-option "Walmart"
+      label.seg-option "Uniqlo"
+      label.seg-option "Quince"
+    p#customer-hint.hint "Choose the customer first."
+  div#drop.drop
+    svg
+    span#drop-title.drop-title "Drop the Excel file here, or click to choose"
+      span.link "click to choose"
+    span#drop-types.drop-types ".xlsx · .xlsm · .xlsb · .xls · .ods · up to 50 MB"
+section#result-area.result-area
+  div#banner.banner
+  div#result
+    div.empty
+      p.empty-title "No file yet"
+      p "Drop a customer order Excel file above. Its order lines (style, colour, size, de"
+footer.foot

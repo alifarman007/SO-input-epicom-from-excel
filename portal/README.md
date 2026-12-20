@@ -1,4 +1,4 @@
-# so_portal: web page + API over the five extractors
+# so_portal: web page + API over the six extractors
 
 A light local web portal and HTTP API. Upload a customer order Excel file and get the order lines
 (style, colour, size, delivery date, quantity) as JSON, ready to be put into the ERP:
@@ -10,6 +10,7 @@ A light local web portal and HTTP API. Upload a customer order Excel file and ge
 | `walmart` | AEX file (Store Summary + Pack Details sheets); .xlsx .xlsm | [walmart/](../walmart/) `walmart_so` |
 | `uniqlo` | **two files**: Raw Material Order List Report (sheet 'ExcelOut(Color)') + Finished Goods Order List (sheet 'ExcelOut(PO)'); .xlsx .xlsm .xls | [uniqlo/](../uniqlo/) `uniqlo_so` |
 | `quince` | Forecast file (sheet 'Detail'), **no sizes**: + the size ratio (% per size, field `size_ratio`); .xlsx .xlsm .xls | [quince/](../quince/) `quince_so` |
+| `dockers` | Liverpool Order Commit file (sheet 'EPIC'), account `liverpool` (field `account`); .xlsx .xlsm .xls | [dockers/](../dockers/) `dockers_so` |
 
 On the page the user chooses the customer (there is no Auto-detect button); the API can still recognise
 it from the sheet names (`customer=auto`). For Uniqlo the page takes both files, dropped together or one
@@ -31,7 +32,7 @@ Assignments live only in the page: the page asks before a new file, another cust
 closing the page would lose file numbers that were not copied or downloaded as JSON (Download Excel does not
 count).
 
-**Column filters.** Every column of the order lines (PO / Order plan / Source, Style, Colour, Size, dates,
+**Column filters.** Every column of the order lines (PO / Order plan / Source, Style, UPC, Colour, Size, dates,
 Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
 number of lines; **type** in its search box to find values (the values found are ticked), or **tick** the ones
 to show. The table follows at once; **OK** (Enter, or a click outside) keeps the filter, **Cancel** (Escape)
@@ -49,12 +50,12 @@ their widths, and the list of filters in use is updated when it closes.
 as an Excel workbook (`{file}_orders.xlsx`), for every customer: all the lines that the filter box, the switch
 and the column filters leave (with none, every line of the file), not only the rows drawn on screen; text
 typed in the filter box just before counts too. One sheet "Order lines" with the table's columns (PO / Order
-plan / Source, Style, Colour, Size, In-store date, Delivery date, Quantity, File no). An empty field is an
-empty cell. Texts stay texts, exactly as in the file (a size "8" or a PO "87804" is not turned into a
-number; Excel's green "number stored as text" marks are switched off), quantities are numbers (1,260), dates
-are real Excel dates shown as yyyy-mm-dd; Source is written as the table writes it ("Store IS"). The heading
-row is frozen and has Excel's filter buttons. The file is made in the page itself (no server call, no
-library; the browser packs it), so it comes at once: about 35 ms for Amazon's 10,234 lines. A very big
+plan / Source, Style, UPC, Colour, Size, In-store date, Delivery date, Quantity, File no). An empty field is an
+empty cell. Texts stay texts, exactly as in the file (a size "8", a PO "87804" or a UPC "198627125845" is not
+turned into a number; Excel's green "number stored as text" marks are switched off), quantities are numbers
+(1,260), dates are real Excel dates shown as yyyy-mm-dd; Source is written as the table writes it ("Store IS").
+The heading row is frozen and has Excel's filter buttons. The file is made in the page itself (no server call,
+no library; the browser packs it), so it comes at once: about 35 ms for Amazon's 10,234 lines. A very big
 sheet (from 20,000 lines) is made 5,000 rows at a time and the button shows how far it is ("Preparing…
 40%") while the page goes on answering. One press gives one file (a held Enter or a double-click gives no
 second copy). It does not count as saving the file numbers: only the JSON (Copy JSON / Download JSON) is
@@ -90,12 +91,19 @@ no** takes the delivery date away too. In the page's JSON every Walmart line the
 (`null` until it is assigned) with `"in_store_date"` right below it, and so have `totals` and `sources`.
 The other customers have no pop-up. The 80 days are `DAYS_GAP` in `static/app.js`.
 
+**Dockers: the accounts.** Dockers styles are ordered by several accounts, and each account sends its own file.
+Only **Liverpool** can be read now. When Dockers is chosen, a line under the customer row shows its accounts
+(`accounts` of GET /api/customers; Liverpool is chosen at once) and, in a very small font, the ones that
+are coming: IAC, RETRO, ORBICO, KARMA, BR and MODALUX (`accounts_coming`). The upload sends the field `account`
+(`liverpool`). The order lines have PO, Style, UPC, Colour, Size, Delivery date and Quantity. A coming or
+unknown account is refused (BAD_REQUEST).
+
 ## Setup
 
 From this folder (`portal/`), with the shared virtual environment one level up:
 
 ```powershell
-..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 5 extractors
+..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 6 extractors
 ..\.venv\Scripts\python -m pip install -r requirements-dev.txt   # + pytest, httpx, openpyxl (for the tests)
 ```
 
@@ -115,11 +123,11 @@ from the internet). `python -m so_portal` works too. Stop with Ctrl+C.
 | Method | Path | Answer |
 |---|---|---|
 | GET | `/api/health` | 200 always: `status` "ok", or "degraded" when the Amazon master data cannot be loaded |
-| GET | `/api/customers` | 200: the customers, the file each sends, accepted extensions, `ratio_sizes` (Quince: the sizes of its size ratio, else null), `max_upload_mb` |
-| POST | `/api/extract` | multipart/form-data: `file` (the workbook) + `file2` (Uniqlo only) + `size_ratio` (Quince only) + `customer` (optional) |
+| GET | `/api/customers` | 200: the customers, the file each sends, accepted extensions, `ratio_sizes` (Quince: the sizes of its size ratio, else null), `accounts` and `accounts_coming` (Dockers, else null), `max_upload_mb` |
+| POST | `/api/extract` | multipart/form-data: `file` (the workbook) + `file2` (Uniqlo only) + `size_ratio` (Quince only) + `account` (Dockers only) + `customer` (optional) |
 | GET | `/api/file-numbers` | `?customer=amazon` (or `?buyer=...`): 200 `{customer, buyer, count, file_numbers}`, the buyer's active file numbers from CIMS |
 
-`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo` or `quince`; case
+`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo`, `quince` or `dockers`; case
 and spaces are ignored. It may also be a query parameter (`/api/extract?customer=walmart`); the form field wins.
 
 `file2`: **Uniqlo only**, its second file. Uniqlo sends the Raw Material Order List Report and the
@@ -135,6 +143,11 @@ lines (`CHECK FAILED`, error `SIZE_RATIO_MISSING`, the units per style in `style
 used (not JSON, not a percentage, not 100 in all, a size twice) or a `size_ratio` sent for another
 customer is refused (BAD_REQUEST). Ratios for styles not in the file are a warning (SIZE_RATIO_UNUSED).
 
+`account`: **Dockers only**, whose file account to read. Empty or not sent: the default account, `liverpool`.
+An id or a name (`liverpool`, `Liverpool`; case and spaces ignored) is used. An account that is coming (IAC,
+RETRO, ORBICO, KARMA, BR, MODALUX) or unknown is refused (BAD_REQUEST, "account: ..."), and so is a
+non-empty `account` sent for another customer.
+
 ```powershell
 curl.exe -F "file=@Dunnes_order_commit_file.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract
 curl.exe -F "file=@RawMaterialOrderListReport.xlsx" -F "file2=@FinishedGoodsOrderList.xls" -F "customer=uniqlo" http://127.0.0.1:8000/api/extract
@@ -149,7 +162,7 @@ with open("Dunnes_order_commit_file.xlsx", "rb") as f:
                    data={"customer": "auto"}, timeout=600)
 body = r.json()
 if r.status_code == 200 and body["status"] == "PASS":
-    for line in body["orders"]:      # style, colour, size, delivery_date, quantity (+ po / source)
+    for line in body["orders"]:      # style, colour, size, delivery_date, quantity (+ po / source / upc ...)
         print(line)
 elif r.status_code == 200:           # CHECK FAILED: see body["errors"], body["validation"], body["warnings"]
     print("Do not import:", body["message"])
@@ -162,15 +175,16 @@ else:                                # the error envelope
 Three keys first, then every key of the extractor's report, unchanged and in its order:
 
 ```
-customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince"
-customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince"
+customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince" | "dockers"
+customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince" | "Dockers"
 detected           true = recognised from the sheet names; false = chosen by the caller
 status             "PASS" | "CHECK FAILED"
 message            one sentence
 file               the uploaded file name (Uniqlo: "<raw material file> + <finished goods file>", and
                    files.raw_material / files.finished_goods)
+account, account_name  Dockers only, right after file: "liverpool", "Liverpool"
 orders[]           {style, colour, size, delivery_date, quantity}  + po (Dunnes) / source (Walmart) /
-                   order_plan_number (Uniqlo)
+                   order_plan_number (Uniqlo) / po + upc (Dockers)
 totals             lines, quantity, ... (per customer; Quince also file_quantity, the units in the file)
 validation         the checks against the file's own totals
 errors[], warnings[]
@@ -209,6 +223,7 @@ each once, in the service's order. Nothing is saved. The buyer name sent for eac
 | `walmart` | Walmart |
 | `uniqlo` | Uniqlo |
 | `quince` | Quince |
+| `dockers` | Dockers |
 
 `buyer=` sends another name instead (e.g. `GU`); the page has the same field (Buyer + Reload) and
 remembers it per customer until the page is closed. Errors: `BAD_REQUEST` (neither customer nor
@@ -235,8 +250,8 @@ INTERNAL_ERROR: the same id is in the server log, next to the traceback.
 |---|---|---|
 | `NO_FILE` | 400 | no `file` part, not a multipart request, text instead of a file, or an empty file name; Uniqlo with only one file |
 | `EMPTY_FILE` | 400 | the file has 0 bytes |
-| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince |
-| `BAD_REQUEST` | 400 | the request cannot be read (malformed multipart, more than one file in a field or more than two in all, ...); a `file2` for a one-file customer; a `size_ratio` that cannot be used, or sent for a customer other than Quince |
+| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince / dockers |
+| `BAD_REQUEST` | 400 | the request cannot be read (malformed multipart, more than one file in a field or more than two in all, ...); a `file2` for a one-file customer; a `size_ratio` that cannot be used, or sent for a customer other than Quince; an `account` that is coming or unknown, or sent for a customer other than Dockers |
 | `FILE_TOO_LARGE` | 413 | a file larger than `SO_PORTAL_MAX_UPLOAD_MB` (the limit is per file; checked from Content-Length before reading, and while reading) |
 | `NOT_EXCEL` | 415 | the bytes are not a spreadsheet (PDF, image, CSV/text, HTML, Word, ZIP, Excel's `~$` lock file, ...) |
 | `ENCRYPTED_FILE` | 415 | the workbook is protected with a password |
@@ -262,6 +277,9 @@ Sheet names are compared in lower case, with en/em dashes as `-` and single spac
 - **Dunnes**: a sheet whose name starts with "SKU", and at least one sheet whose name starts with a digit (a PO sheet, e.g. "87804- GRP").
 - **Uniqlo**: a sheet "ExcelOut(Color)" (Raw Material Order List Report) or "ExcelOut(PO)" (Finished Goods Order List); spaces ignored.
 - **Quince**: a sheet "Detail" (the forecast export).
+- **Dockers**: a sheet "EPIC" (the Liverpool order file; "EPIC (2)" and "EPIC (3)" are old copies and do not count).
+
+The sheet names of Quince ("Detail") and Dockers ("EPIC") are common, so each counts only when Amazon, Dunnes, Walmart and Uniqlo do not match. A workbook with both "Detail" and "EPIC" fits two customers (CUSTOMER_NOT_DETECTED: choose one).
 
 Auto-detect needs exactly one match. A chosen customer is refused (WRONG_CUSTOMER) only when the
 sheet names match another customer; when they match nobody, the chosen extractor still runs.
@@ -303,7 +321,7 @@ and time. Unexpected errors are logged with their traceback and error id.
 src/so_portal/   app.py (routes, errors, middleware), customers.py (registry, master cache, run),
                  detect.py (file sniffing, customer detection), file_numbers.py (the CIMS file list),
                  config.py, cli.py, static/ (the page)
-tests/           pytest; uses the sample files of the five customer folders (skipped when missing)
+tests/           pytest; uses the sample files of the six customer folders (skipped when missing)
 ```
 
 ## Tests

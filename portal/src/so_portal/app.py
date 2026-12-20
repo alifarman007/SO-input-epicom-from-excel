@@ -32,7 +32,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ._version import __version__
 from .config import MB, Settings
 from .customers import (CUSTOMERS, Registry, check_format, check_second_file, choose_customer, missing_second_file,
-                        one_file_only, parse_customer, parse_size_ratio)
+                        one_file_only, parse_account, parse_customer, parse_size_ratio)
 from .detect import inspect_workbook
 from .errors import PortalError, internal_error, is_error
 from .file_numbers import choose_buyer, fetch_file_numbers
@@ -43,7 +43,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")  # the page's IBM Plex fonts (Windows may not know .woff2)
 EXTRACT_PATH = "/api/extract"
 MAX_FILES = 2              # 'file', and 'file2' for a customer that sends two files (Uniqlo); the limit is per file
-MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer' and 'size_ratio' fields
+MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer', 'size_ratio' and 'account' fields
 LOG_KEY = "so_portal.log"  # scope key: what the request's log line says (see PortalMiddleware)
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
@@ -239,10 +239,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title="SO Portal", version=__version__, lifespan=lifespan,
-                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince; Uniqlo "
-                              "sends two files) and get the order lines as JSON. Quince files have no sizes: send the "
-                              "size ratio (% per size) in `size_ratio`. Import into the ERP only when `status` is "
-                              "`PASS`.")
+                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince, Dockers; "
+                              "Uniqlo sends two files) and get the order lines as JSON. Quince files have no sizes: "
+                              "send the size ratio (% per size) in `size_ratio`. Import into the ERP only when "
+                              "`status` is `PASS`.")
     app.state.settings = settings
     app.state.registry = registry
     app.add_middleware(PortalMiddleware, settings=settings)
@@ -299,7 +299,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return data, kind, detection
 
     async def run_extraction(form: Any, file: UploadFile | None, file2: UploadFile | None,
-                             customer_value: str | None, ratio_value: str | None, known: dict[str, Any]) -> dict[str, Any]:
+                             customer_value: str | None, ratio_value: str | None,
+                             account_value: str | None, known: dict[str, Any]) -> dict[str, Any]:
         """The steps of POST /api/extract, in order. ``known`` collects customer / file / bytes."""
         for field in ("file", "file2"):                                    # BAD_REQUEST
             if len(form.getlist(field)) > 1:
@@ -316,12 +317,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         known["customer"] = target.id
         check_format(target, kind, name)                                  # UNSUPPORTED_FORMAT
         ratio = parse_size_ratio(target, ratio_value)                     # BAD_REQUEST (Quince only)
+        account = parse_account(target, account_value)                    # BAD_REQUEST (Dockers only)
         second = file2 is not None and bool((file2.filename or "").strip())
         if target.file2 is None:
             if second:
                 raise one_file_only(target, clean_file_name(file2.filename))   # BAD_REQUEST
             # INVALID_FILE, MASTER_DATA_ERROR
-            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio)
+            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio, account)
         else:
             if not second:
                 raise missing_second_file(target, name)                   # NO_FILE
@@ -343,11 +345,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         file2: UploadFile | None = File(None, description="Uniqlo only: its other file. Uniqlo sends the Raw "
                                                           "Material Order List Report and the Finished Goods "
                                                           "Order List; either may be 'file'"),
-        customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo or quince"),
+        customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo, quince or "
+                                                      "dockers"),
         size_ratio: str | None = Form(None, description='Quince only (its file has no sizes): the size ratio as JSON, '
                                                         '{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}} '
                                                         '(percent per size, adding up to 100; "*" = every style, or '
                                                         'name a style). Without it a Quince file gives no order lines'),
+        account: str | None = Form(None, description="Dockers only: the account, now only liverpool (the default). "
+                                                     "IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming"),
         customer_query: str | None = Query(None, alias="customer",
                                            description="The same as a query parameter; the form field wins"),
     ) -> JSONResponse:
@@ -357,7 +362,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             form = await request.form()   # already read for the parameters above: only counts the parts
             body = await run_extraction(form, file, file2, customer if customer is not None else customer_query,
-                                        size_ratio, known)
+                                        size_ratio, account, known)
             response = JSONResponse(body)
         except BaseException as exc:
             if not is_error(exc):
@@ -380,8 +385,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/file-numbers", summary="The buyer's active file numbers (to assign the order lines to)",
              responses=FILE_LIST_RESPONSES)
     async def file_numbers(
-        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo or quince: asks for that "
-                                                       "customer's buyer (Amazon, Dunnes, Walmart, Uniqlo, Quince)"),
+        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince or dockers: asks for "
+                                                       "that customer's buyer (Amazon, Dunnes, Walmart, Uniqlo, "
+                                                       "Quince, Dockers)"),
         buyer: str | None = Query(None, description="Optional: the buyer name to ask for instead, e.g. GU"),
     ) -> JSONResponse:
         """200: `{"customer", "buyer", "count", "file_numbers": ["EPVN-01867", ...]}`, read from the CIMS

@@ -179,3 +179,27 @@ def test_quince_synthetic_file_detected():
     assert check_workbook(data, "forecast.xlsx") == "xlsx"
     assert sheet_names(data) == ["Detail"]
     assert detect_customer(sheet_names(data)).customer == "quince"
+
+
+@pytest.mark.parametrize("sheets", [["EPIC"], ["epic "], ["Epic"],
+                                    ["Summary", "EPIC", "Pivot Emon", "EPIC (3)", "EPIC (2)"]])
+def test_detect_dockers(sheets):
+    detection = detect_customer(sheets)
+    assert (detection.customer, detection.candidates) == ("dockers", ["dockers"])
+
+
+def test_detect_dockers_old_copies_alone():
+    assert detect_customer(["EPIC (2)"]).candidates == []
+
+
+def test_detect_dockers_with_detail_and_with_walmart():
+    both = detect_customer(["EPIC", "Detail"])
+    assert both.customer is None and sorted(both.candidates) == ["dockers", "quince"]
+    detection = detect_customer(["EPIC", *WALMART_SHEETS])
+    assert (detection.customer, detection.candidates) == ("walmart", ["walmart"])
+
+
+def test_dockers_sample_file_detected():
+    from conftest import DOCKERS_FILE
+    data = sample(DOCKERS_FILE).read_bytes()
+    assert detect_customer(sheet_names(data)).customer == "dockers"

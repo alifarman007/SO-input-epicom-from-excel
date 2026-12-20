@@ -1,0 +1,119 @@
+1
+00:00:00,900 --> 00:00:03,580
+Every customer sends their orders differently.
+
+2
+00:00:03,620 --> 00:00:04,780
+A different file.
+
+3
+00:00:04,820 --> 00:00:06,060
+A different layout.
+
+4
+00:00:06,100 --> 00:00:10,140
+And every time, someone has to rebuild it as a sales order,
+
+5
+00:00:10,180 --> 00:00:12,850
+line by line, by hand.
+
+6
+00:00:13,500 --> 00:00:15,380
+This is SO Portal.
+
+7
+00:00:15,420 --> 00:00:18,620
+Drop in the customer's file exactly as it arrives:
+
+8
+00:00:18,660 --> 00:00:22,010
+an order commit, a source file, or a purchase order.
+
+9
+00:00:22,140 --> 00:00:23,380
+No reformatting.
+
+10
+00:00:23,420 --> 00:00:24,500
+No templates.
+
+11
+00:00:24,540 --> 00:00:26,090
+Nothing to change.
+
+12
+00:00:26,800 --> 00:00:33,480
+At the heart of SO Portal is an AI agent, built to read the file the way an experienced merchandiser would.
+
+13
+00:00:33,520 --> 00:00:38,440
+It understands the layout, whatever the format, and breaks the whole order down:
+
+14
+00:00:38,480 --> 00:00:44,030
+every style, every colour, every size, with the exact quantity for each line.
+
+15
+00:00:44,800 --> 00:00:46,040
+Take Walmart.
+
+16
+00:00:46,080 --> 00:00:51,760
+Choose the customer, drop in the AEX file, and in seconds the sales order is built:
+
+17
+00:00:51,800 --> 00:00:55,960
+every colour, every size, every quantity, ready to review.
+
+18
+00:00:56,000 --> 00:00:59,390
+It even works out the delivery date from the in-store date.
+
+19
+00:01:00,200 --> 00:01:01,750
+Quince is different.
+
+20
+00:01:01,800 --> 00:01:04,880
+Its forecast has no size breakdown at all.
+
+21
+00:01:04,920 --> 00:01:10,800
+So you enter the size ratio as percentages, and the portal calculates the quantity for every size,
+
+22
+00:01:10,840 --> 00:01:12,070
+automatically.
+
+23
+00:01:12,800 --> 00:01:14,200
+Need to check something?
+
+24
+00:01:14,240 --> 00:01:18,200
+Excel-style filters on every column find any style, colour,
+
+25
+00:01:18,240 --> 00:01:20,190
+or date in a moment.
+
+26
+00:01:20,900 --> 00:01:25,660
+Then give each line its file number, and the order is ready for the ERP,
+
+27
+00:01:25,700 --> 00:01:28,690
+as JSON, or as an Excel file.
+
+28
+00:01:29,500 --> 00:01:30,900
+SO Portal.
+
+29
+00:01:30,940 --> 00:01:34,100
+From the customer's file to a finished sales order.
+
+30
+00:01:34,140 --> 00:01:35,530
+Automatically.
