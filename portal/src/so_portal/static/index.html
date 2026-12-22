@@ -83,9 +83,10 @@
           <dl class="api-fields">
             <dt><code>file</code></dt><dd>The order workbook (required).</dd>
             <dt><code>file2</code></dt><dd>Uniqlo only: its second file. Uniqlo sends the Raw Material Order List Report and the Finished Goods Order List, in either order.</dd>
-            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code> or <code>dockers</code>.</dd>
+            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code>, <code>dockers</code> or <code>kiabi</code>.</dd>
             <dt><code>size_ratio</code></dt><dd>Quince only (its file has no sizes): the size ratio as JSON, e.g. <code>{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}}</code>; percent per size, adding up to 100; <code>"*"</code> = every style, or name a style. Without it there are no order lines.</dd>
             <dt><code>account</code></dt><dd>Dockers only: its account, <code>liverpool</code> (the default). IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming.</dd>
+            <dt><code>style</code></dt><dd>Kiabi only: the style number of the file (it is not in the file), e.g. <code>FKS27SDBROD</code>. Not needed when the file name has it (<code>FKS27SDBROD@EA1601.xlsx</code>).</dd>
           </dl>
           <pre class="code" id="api-curl">curl -F "file=@order.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract</pre>
           <p class="muted small">In Windows PowerShell type <code>curl.exe</code> instead of <code>curl</code>.</p>
@@ -93,9 +94,12 @@
           <p class="muted small">Walmart: <code>delivery_date</code> is the in-store date of the file here. This page works out the delivery date (in-store date minus the days gap) with "Calculate delivery date", or when lines without one get a file number, and adds <code>in_store_date</code>.</p>
           <p class="muted small">Quince: the units of the file's last month column are split into sizes by <code>size_ratio</code>; <code>delivery_date</code> is the file's Export Date.</p>
           <p class="muted small">Dockers (Liverpool): each line also has <code>po</code> and <code>upc</code>; <code>quantity</code> is the file's Final QTY, <code>size</code> its SIZE column.</p>
+          <p class="muted small">Kiabi: each line also has <code>shipment</code>; <code>size</code> and <code>quantity</code> come from Purchase Plan Size Breakdown Qty and must add up to Supplier Confirmed Qty, <code>delivery_date</code> is the FCR Negotiated Date.</p>
           <p class="api-rule">Import into the ERP only when <code>status</code> is <code>"PASS"</code>.</p>
           <p>Any other HTTP status returns <code>{"status": "ERROR", "error": {"code", "message", "hint", "id"}}</code>.</p>
           <p><span class="method">GET</span> <code>/api/file-numbers?customer=amazon</code> <span class="muted">the buyer's active file numbers (from CIMS), to give each order line a file number; <code>buyer=</code> asks for another buyer name</span></p>
+          <p><span class="method">POST</span> <code>/api/epicoms/check</code> <span class="muted">JSON <code>{"customer", "account", "orders"}</code>: was this order sent to Epicoms before? The version it becomes (1 = new) and what changed since the version sent last (quantity changed, line added or removed)</span></p>
+          <p><span class="method">POST</span> <code>/api/epicoms/send</code> <span class="muted">JSON <code>{"so_id", "version", "report"}</code>: Send to Epicoms (a PASS result only). Test mode: Epicoms is not connected yet, so the portal server keeps what is sent</span></p>
           <p><a href="/docs" target="_blank" rel="noopener">Interactive API docs (/docs)</a> <span class="muted">· needs internet for its scripts</span></p>
         </div>
       </details>
@@ -117,6 +121,16 @@
         </div>
         <p class="hint" id="customer-hint">Choose the customer first.</p>
       </fieldset>
+
+      <!-- Kiabi only: the style number of the file (it is not in the file) -->
+      <div class="field" id="style-row" hidden>
+        <label class="label style-label" for="style-input">Style no.</label>
+        <div class="style-line">
+          <input type="text" class="input style-input" id="style-input" placeholder="e.g. FKS27SDBROD" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="style-hint">
+          <button type="button" class="btn btn-primary" id="style-read" hidden>Read file</button>
+        </div>
+        <p class="hint" id="style-hint"></p>
+      </div>
 
       <div class="drop" id="drop" role="button" tabindex="0" aria-disabled="false">
         <svg class="drop-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
@@ -149,7 +163,7 @@
       <div id="result">
         <div class="empty">
           <p class="empty-title">No file yet</p>
-          <p>Drop a customer order Excel file above. Its order lines (style, colour, size, delivery date, quantity) appear here: give each line a file number, then copy or download the JSON for the ERP, or download the lines as an Excel file.</p>
+          <p>Drop a customer order Excel file above. Its order lines (style, colour, size, delivery date, quantity) appear here: give each line a file number, then send them to Epicoms, copy or download the JSON for the ERP, or download the lines as an Excel file. An order sent before shows its next version and what changed.</p>
         </div>
       </div>
     </section>

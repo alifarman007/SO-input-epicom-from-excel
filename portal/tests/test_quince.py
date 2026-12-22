@@ -279,8 +279,8 @@ def test_second_file(client):
 def test_not_detected(client):
     body = error_of(extract(client, workbook({"Forecast": [["Style", "Units"]]}), "f.xlsx"), 422,
                     "CUSTOMER_NOT_DETECTED")
-    assert body["error"]["hint"] == ("Choose the customer (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince or Dockers) "
-                                     "and upload it again.")
+    assert body["error"]["hint"] == ("Choose the customer (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers or "
+                                     "Kiabi) and upload it again.")
     # another customer's sheet next to a "Detail" sheet: that customer (Detail counts only when nothing else matches)
     both = workbook({"Store Summary": [["x"]], "Detail": [["x"]]})
     body = extract(client, both, "both.xlsx").json()
@@ -338,7 +338,7 @@ def test_in_the_api_docs(client):
     schema = client.get("/openapi.json").json()
     form = schema["paths"]["/api/extract"]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
     fields = schema["components"]["schemas"][form.rsplit("/", 1)[-1]]["properties"]
-    assert list(fields) == ["file", "file2", "customer", "size_ratio", "account"]
+    assert list(fields) == ["file", "file2", "customer", "size_ratio", "account", "style"]
     assert fields["size_ratio"]["description"].startswith("Quince only")
 
 

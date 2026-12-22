@@ -1,5 +1,5 @@
 """The web app: the page (GET / and /static/*), GET /api/health, GET /api/customers, POST /api/extract,
-GET /api/file-numbers.
+GET /api/file-numbers, POST /api/epicoms/check and POST /api/epicoms/send.
 
 Every non-200 response is the error envelope (see PortalError.envelope). Uploads are read into
 memory, checked, handed to the customer's extractor in a worker thread, and never saved.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import mimetypes
 import re
 import time
@@ -29,10 +30,11 @@ from starlette.responses import JSONResponse as StarletteJSONResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from . import epicoms
 from ._version import __version__
 from .config import MB, Settings
 from .customers import (CUSTOMERS, Registry, check_format, check_second_file, choose_customer, missing_second_file,
-                        one_file_only, parse_account, parse_customer, parse_size_ratio)
+                        one_file_only, parse_account, parse_customer, parse_size_ratio, parse_style)
 from .detect import inspect_workbook
 from .errors import PortalError, internal_error, is_error
 from .file_numbers import choose_buyer, fetch_file_numbers
@@ -43,7 +45,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")  # the page's IBM Plex fonts (Windows may not know .woff2)
 EXTRACT_PATH = "/api/extract"
 MAX_FILES = 2              # 'file', and 'file2' for a customer that sends two files (Uniqlo); the limit is per file
-MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer', 'size_ratio' and 'account' fields
+MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer', 'size_ratio', 'account' and 'style' fields
 LOG_KEY = "so_portal.log"  # scope key: what the request's log line says (see PortalMiddleware)
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
@@ -51,12 +53,28 @@ CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src '
 UPLOAD_HINT = ("Send the Excel file as multipart/form-data in the field 'file', e.g. "
                "curl -F \"file=@order.xlsx\" http://127.0.0.1:8000/api/extract")
 _ENVELOPE = 'Error envelope: {"status": "ERROR", "error": {"code", "message", "hint", "id"}, "customer", "file"}'
-_ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, BAD_REQUEST", 413: "FILE_TOO_LARGE",
+_ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, STYLE_MISSING, BAD_REQUEST", 413: "FILE_TOO_LARGE",
                 415: "NOT_EXCEL, ENCRYPTED_FILE, UNSUPPORTED_FORMAT",
                 422: "CUSTOMER_NOT_DETECTED, WRONG_CUSTOMER, INVALID_FILE", 500: "INTERNAL_ERROR",
                 503: "MASTER_DATA_ERROR"}
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {status: {"description": f"{codes}. {_ENVELOPE}"}
                                                     for status, codes in _ERROR_CODES.items()}
+EPICOMS_MAX_BODY = 64 * MB   # the page's JSON of a big file (Amazon, 10,000 lines) is a few MB
+EPICOMS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"description": f"BAD_REQUEST, INVALID_CUSTOMER. {_ENVELOPE}"},
+    409: {"description": f"VERSION_CONFLICT (send only): another upload of this order was sent meanwhile. {_ENVELOPE}"},
+    413: {"description": f"REQUEST_TOO_LARGE. {_ENVELOPE}"},
+    422: {"description": f"NOT_SENDABLE (send only): not a PASS result, or no order lines. {_ENVELOPE}"},
+    500: {"description": f"INTERNAL_ERROR. {_ENVELOPE}"},
+    503: {"description": f"EPICOMS_ERROR: the Epicoms test store cannot be read or written. {_ENVELOPE}"}}
+_CHECK_BODY = {"required": True, "content": {"application/json": {"schema": {"type": "object", "example": {
+    "customer": "dunnes", "account": None, "orders": [
+        {"po": "87804", "style": "2517200", "colour": "DENIM", "size": "8", "delivery_date": None, "quantity": 274,
+         "file_no": "EPVN-01867"}]}}}}}
+_SEND_BODY = {"required": True, "content": {"application/json": {"schema": {"type": "object", "example": {
+    "so_id": None, "version": 1, "report": {"customer": "dunnes", "status": "PASS", "file": "order.xlsx", "orders": [
+        {"po": "87804", "style": "2517200", "colour": "DENIM", "size": "8", "delivery_date": None, "quantity": 274,
+         "file_no": "EPVN-01867"}]}}}}}}
 FILE_LIST_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"description": f"BAD_REQUEST, INVALID_CUSTOMER. {_ENVELOPE}"},
     502: {"description": f"FILE_LIST_ERROR: the CIMS file list service failed (not reachable, no answer in time, "
@@ -177,6 +195,42 @@ class PortalMiddleware:
                      info.get("lines"), info.get("units"), time.perf_counter() - started)
 
 
+def _not_json(constant: str) -> Any:
+    raise ValueError(f"{constant} is not a JSON number")
+
+
+def _finite(text: str) -> float:
+    """A JSON number with a decimal point or exponent; 1e400 (infinite as a float) is refused like NaN."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is too large a number")
+    return value
+
+
+async def read_json(request: Request, limit: int | None = None) -> Any:
+    """The request's JSON body: REQUEST_TOO_LARGE above ``limit`` bytes (default EPICOMS_MAX_BODY; from
+    Content-Length, and while reading), BAD_REQUEST when it is not JSON (NaN and Infinity are not JSON either)."""
+    limit = EPICOMS_MAX_BODY if limit is None else limit
+
+    def too_big() -> PortalError:
+        return PortalError("REQUEST_TOO_LARGE", f"The request is larger than {limit / MB:g} MB.", 413,
+                           "Send fewer order lines at a time.")
+    length = _content_length(request.scope)
+    if length is not None and length > limit:
+        raise too_big()
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise too_big()
+        chunks.append(chunk)
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8-sig"), parse_constant=_not_json, parse_float=_finite)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise PortalError("BAD_REQUEST", "The request body is not JSON.", 400, epicoms.BODY_HINT) from None
+
+
 def _content_length(scope: Scope) -> int | None:
     try:
         return int(Headers(scope=scope).get("content-length", ""))
@@ -228,6 +282,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     registry = Registry(settings.amazon_master)
     jobs = JobLimit(settings.max_jobs)
+    store = epicoms.TestStore(settings.epicoms_store)
     upload_mb = int(settings.max_upload_mb) if float(settings.max_upload_mb).is_integer() else settings.max_upload_mb
 
     @asynccontextmanager
@@ -239,12 +294,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title="SO Portal", version=__version__, lifespan=lifespan,
-                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince, Dockers; "
-                              "Uniqlo sends two files) and get the order lines as JSON. Quince files have no sizes: "
-                              "send the size ratio (% per size) in `size_ratio`. Import into the ERP only when "
-                              "`status` is `PASS`.")
+                  description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince, Dockers, "
+                              "Kiabi; Uniqlo sends two files) and get the order lines as JSON. Quince files have no "
+                              "sizes: send the size ratio (% per size) in `size_ratio`. Kiabi files have no style "
+                              "number: send it in `style`. Import into the ERP only when `status` is `PASS`.")
     app.state.settings = settings
     app.state.registry = registry
+    app.state.epicoms = store
     app.add_middleware(PortalMiddleware, settings=settings)
 
     def respond(request: Request, error: PortalError, headers: Mapping[str, str] | None = None) -> JSONResponse:
@@ -300,7 +356,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def run_extraction(form: Any, file: UploadFile | None, file2: UploadFile | None,
                              customer_value: str | None, ratio_value: str | None,
-                             account_value: str | None, known: dict[str, Any]) -> dict[str, Any]:
+                             account_value: str | None, style_value: str | None,
+                             known: dict[str, Any]) -> dict[str, Any]:
         """The steps of POST /api/extract, in order. ``known`` collects customer / file / bytes."""
         for field in ("file", "file2"):                                    # BAD_REQUEST
             if len(form.getlist(field)) > 1:
@@ -318,12 +375,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         check_format(target, kind, name)                                  # UNSUPPORTED_FORMAT
         ratio = parse_size_ratio(target, ratio_value)                     # BAD_REQUEST (Quince only)
         account = parse_account(target, account_value)                    # BAD_REQUEST (Dockers only)
+        style = parse_style(target, style_value)                          # BAD_REQUEST (Kiabi only)
         second = file2 is not None and bool((file2.filename or "").strip())
         if target.file2 is None:
             if second:
                 raise one_file_only(target, clean_file_name(file2.filename))   # BAD_REQUEST
-            # INVALID_FILE, MASTER_DATA_ERROR
-            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio, account)
+            # INVALID_FILE, MASTER_DATA_ERROR, STYLE_MISSING (Kiabi)
+            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio, account, style)
         else:
             if not second:
                 raise missing_second_file(target, name)                   # NO_FILE
@@ -345,14 +403,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         file2: UploadFile | None = File(None, description="Uniqlo only: its other file. Uniqlo sends the Raw "
                                                           "Material Order List Report and the Finished Goods "
                                                           "Order List; either may be 'file'"),
-        customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo, quince or "
-                                                      "dockers"),
+        customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo, quince, "
+                                                      "dockers or kiabi"),
         size_ratio: str | None = Form(None, description='Quince only (its file has no sizes): the size ratio as JSON, '
                                                         '{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}} '
                                                         '(percent per size, adding up to 100; "*" = every style, or '
                                                         'name a style). Without it a Quince file gives no order lines'),
         account: str | None = Form(None, description="Dockers only: the account, now only liverpool (the default). "
                                                      "IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming"),
+        style: str | None = Form(None, description="Kiabi only (its file is the order of one style, without the style "
+                                                   "number): the style number, e.g. FKS27SDBROD; what comes after an @ "
+                                                   "is left out. Not needed when the file name has it "
+                                                   "(FKS27SDBROD@EA1601.xlsx)"),
         customer_query: str | None = Query(None, alias="customer",
                                            description="The same as a query parameter; the form field wins"),
     ) -> JSONResponse:
@@ -362,7 +424,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             form = await request.form()   # already read for the parameters above: only counts the parts
             body = await run_extraction(form, file, file2, customer if customer is not None else customer_query,
-                                        size_ratio, account, known)
+                                        size_ratio, account, style, known)
             response = JSONResponse(body)
         except BaseException as exc:
             if not is_error(exc):
@@ -385,9 +447,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/file-numbers", summary="The buyer's active file numbers (to assign the order lines to)",
              responses=FILE_LIST_RESPONSES)
     async def file_numbers(
-        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince or dockers: asks for "
-                                                       "that customer's buyer (Amazon, Dunnes, Walmart, Uniqlo, "
-                                                       "Quince, Dockers)"),
+        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince, dockers or kiabi: "
+                                                       "asks for that customer's buyer (Amazon, Dunnes, Walmart, "
+                                                       "Uniqlo, Quince, Dockers, Kiabi)"),
         buyer: str | None = Query(None, description="Optional: the buyer name to ask for instead, e.g. GU"),
     ) -> JSONResponse:
         """200: `{"customer", "buyer", "count", "file_numbers": ["EPVN-01867", ...]}`, read from the CIMS
@@ -404,6 +466,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("file-numbers customer=%s buyer=%r result=OK count=%d time=%.2fs", chosen, name, len(numbers),
                  time.perf_counter() - started)
         return JSONResponse({"customer": chosen, "buyer": name, "count": len(numbers), "file_numbers": numbers})
+
+    @app.post("/api/epicoms/check", summary="Was this order sent to Epicoms before? The version it becomes, and what "
+                                            "changed", responses=EPICOMS_RESPONSES, openapi_extra={"requestBody": _CHECK_BODY})
+    async def epicoms_check(request: Request) -> JSONResponse:
+        """Body: `{"customer", "account" (Dockers), "orders": [the order lines]}`. 200: `{"mode": "test", "found",
+        "so_id", "version" (1 = a new sales order), "previous" ({version, sent_at, file, lines, quantity} of the version
+        sent last, or null), "summary", "changes" (quantity changed / line added / line removed), "carry" (per line: the
+        file number it had then)}`. The same order = the same customer and at least one of the same styles and orders
+        (a style with its PO or order plan number). Until the Epicoms APIs are given, "sent" means kept in the test store
+        on this server (`SO_PORTAL_EPICOMS_STORE`)."""
+        started = time.perf_counter()
+        body = await read_json(request)                                    # REQUEST_TOO_LARGE, BAD_REQUEST
+        answer = await run_in_threadpool(epicoms.check, store, body)       # BAD_REQUEST, INVALID_CUSTOMER, EPICOMS_ERROR
+        summary = answer.get("summary") or {}
+        log.info("epicoms-check customer=%s so=%s version=%s changed=%s added=%s removed=%s time=%.2fs",
+                 answer["customer"], answer["so_id"], answer["version"], summary.get("changed"), summary.get("added"),
+                 summary.get("removed"), time.perf_counter() - started)
+        return JSONResponse(answer)
+
+    @app.post("/api/epicoms/send", summary="Send to Epicoms (test mode: kept on this server until Epicoms is connected)",
+              responses=EPICOMS_RESPONSES, openapi_extra={"requestBody": _SEND_BODY})
+    async def epicoms_send(request: Request) -> JSONResponse:
+        """Body: `{"so_id" and "version" as /api/epicoms/check said (so_id null for a new sales order), "report": the
+        page's JSON (status PASS, the order lines with file_no)}`. 200: `{"status": "SENT", "mode": "test", "so_id",
+        "version", "sent_at", "file", "lines", "quantity", "message"}`. 409 VERSION_CONFLICT when another upload of
+        the order was sent meanwhile (check again); 422 NOT_SENDABLE for a result that is not PASS or has no lines."""
+        started = time.perf_counter()
+        body = await read_json(request)
+        try:
+            answer = await run_in_threadpool(epicoms.send, store, body)    # ... + VERSION_CONFLICT, NOT_SENDABLE
+        except PortalError as exc:
+            log.warning("epicoms-send customer=%s result=%s time=%.2fs: %s", exc.customer, exc.code,
+                        time.perf_counter() - started, exc.message)
+            raise
+        log.info("epicoms-send customer=%s so=%s version=%s lines=%s units=%s result=SENT time=%.2fs", answer["customer"],
+                 answer["so_id"], answer["version"], answer["lines"], answer["quantity"], time.perf_counter() - started)
+        return JSONResponse(answer)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
     return app

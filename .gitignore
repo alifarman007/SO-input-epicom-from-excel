@@ -7,3 +7,10 @@ build/
 dist/
 output/
 ~$*
+
+# Send to Epicoms: the local test store (what was sent, until the Epicoms APIs are connected)
+portal/data/
+
+# promo video tools: local Python environment
+promo/tools/venv/
+venv/

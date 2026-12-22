@@ -188,6 +188,11 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .accounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
 .coming { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.3; letter-spacing: .02em; }
 .field:disabled .coming { opacity: .55; }   /* the account options are a .seg: dimmed by the rule above */
+/* Kiabi: the style number, typed with the upload */
+.style-label { display: block; }
+.style-line { display: flex; gap: 8px; }
+.style-input { flex: 0 1 280px; font-family: var(--mono); text-transform: uppercase; }
+.style-input::placeholder { text-transform: none; }
 
 .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 140px;
   padding: 24px 16px; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-xl);
@@ -245,6 +250,7 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .fact { flex: 1 1 130px; min-width: 0; padding: 16px 20px; background: var(--surface); }
 .fact-customer { flex: 2 1 240px; }
 .fact-file { flex: 3 1 300px; }
+.fact-style { flex-basis: 170px; }
 .fact dt { color: var(--muted); font-size: 13px; font-weight: 400; }
 .fact dd { margin-top: 4px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .fact-num dd { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
@@ -389,6 +395,48 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .used-item:hover { background: var(--bg); }
 .used-no { color: var(--navy); font-family: var(--mono); font-weight: 500; }
 .used-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- Epicoms: the version of this upload, the changes since the version sent last, Send to Epicoms */
+.epicoms { margin-top: 14px; padding: 18px 20px; }
+.ep-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ep-head h2 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.ep-version { padding: 2px 10px; border-radius: 999px; background: var(--navy); color: #fff; font-size: 12.5px;
+  font-weight: 600; line-height: 18px; white-space: nowrap; }
+.ep-version.is-new { background: var(--blue-tint); color: var(--navy); }
+.ep-mode { margin-left: auto; padding: 1px 9px; border: 1px solid var(--warn-line); border-radius: 999px;
+  background: var(--warn-bg); color: var(--warn); font-size: 11.5px; font-weight: 500; white-space: nowrap; cursor: help; }
+.ep-info { margin-top: 4px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ep-info strong { color: var(--ink); font-weight: 600; }
+.ep-info:empty { display: none; }
+.ep-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; }
+.ep-chips-label { color: var(--ink); font-size: 13px; font-weight: 500; }
+.ep-units { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ep-chips .link-btn { margin-left: 2px; font-size: 13px; }
+/* a change: Changed (amber), Added (green), Removed (red), No changes (grey) */
+.chg { --tone: var(--neutral); --tone-bg: var(--neutral-bg); --tone-line: var(--neutral-line);
+  display: inline-block; padding: 1px 9px; border: 1px solid var(--tone-line); border-radius: 999px; background: var(--tone-bg);
+  color: var(--tone); font-size: 12.5px; font-weight: 500; line-height: 1.45; white-space: nowrap; }
+.chg-changed { --tone: var(--warn); --tone-bg: var(--warn-bg); --tone-line: var(--warn-line); }
+.chg-added { --tone: var(--pass); --tone-bg: var(--pass-bg); --tone-line: var(--pass-line); }
+.chg-removed { --tone: var(--error); --tone-bg: var(--error-bg); --tone-line: var(--error-line); }
+.ep-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.ep-status { flex: 1 1 320px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ep-status.is-done { color: var(--pass); font-weight: 600; }
+.ep-status.is-done::before { content: "✓ "; }
+.ep-status.is-warn { color: var(--warn); font-weight: 500; }
+.ep-status.is-error { --tone: var(--error); --tone-bg: var(--error-bg); --tone-line: var(--error-line); color: var(--error); }
+.ep-status .badge { margin-right: 2px; vertical-align: 1px; }
+.ep-actions { display: flex; flex: none; gap: 8px; }
+.ep-note { margin-top: 10px; color: var(--muted); font-size: 12px; }
+/* the order lines changed or added since the version sent last: a bar at the start of the row */
+.grid tbody tr.is-changed td.sel { box-shadow: inset 3px 0 0 var(--amber); }
+.grid tbody tr.is-added td.sel { box-shadow: inset 3px 0 0 var(--green); }
+/* the Changes tab */
+.changes-note { margin-bottom: 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.grid .diff { font-weight: 600; }
+.grid .diff-up { color: var(--pass); }
+.grid .diff-down { color: var(--error); }
 
 /* ---- Quince: the size ratio card (a box per size for each style, the Total must be 100%) */
 /* Calculate: the result stays on screen while it is made again, greyed out (after a moment: a quick answer does not
@@ -600,6 +648,7 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
   .assign { padding: 14px 16px; }
   .buyer, .pick { flex: 1 1 100%; }
   .buyer-input { flex: 1 1 auto; width: auto; }
+  .style-input { flex-basis: 100%; }
   .gap-dialog form { padding: 18px 16px 16px; }
   .gap-rows { margin: 12px -16px 0; padding: 0 16px; }
   .gap-table :is(th, td):nth-child(2) { padding-right: 6px; padding-left: 6px; }

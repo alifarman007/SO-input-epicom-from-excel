@@ -1,5 +1,5 @@
 """What the uploaded bytes are (sniffed from the content, not the name), and whose file it is (from
-the sheet names only, which is fast)."""
+the sheet names only, which is fast; Kiabi's sheet has no name of its own, so there its headings decide)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 
+import kiabi_so
 from python_calamine import CalamineWorkbook
 
 from .errors import PortalError, is_error
@@ -152,6 +153,9 @@ QUINCE_SHEET = "detail"
 # the Dockers Liverpool Order Commit file: the data is in the sheet "EPIC" ("EPIC (2)" and "EPIC (3)" are old
 # copies). Like "Detail" it counts only when no other customer matches
 DOCKERS_SHEET = "epic"
+# Kiabi's export has one sheet, named "Sheet" as in many exports: only its headings tell that it is Kiabi's
+KIABI_SHEET = "sheet"
+KIABI_MAX_BYTES = 5 * 1024 * 1024     # (they are some 30 KB) a bigger workbook is not opened to look for them
 
 
 def normalise(name: str) -> str:
@@ -186,6 +190,20 @@ def detect_customer(sheets: list[str]) -> Detection:
 
 
 def inspect_workbook(data: bytes, file_name: str) -> tuple[str, Detection]:
-    """Format check + sheet names + customer detection, in one go (run it in a worker thread)."""
+    """Format check + sheet names + customer detection, in one go (run it in a worker thread). A workbook that no
+    customer's sheet names match and that has a sheet "Sheet" is opened to look for Kiabi's headings (not a big one)."""
     kind = check_workbook(data, file_name)
-    return kind, detect_customer(sheet_names(data))
+    detection = detect_customer(sheet_names(data))
+    if (not detection.candidates and KIABI_SHEET in map(normalise, detection.sheets) and len(data) <= KIABI_MAX_BYTES
+            and _is_kiabi(data)):
+        detection = Detection("kiabi", ["kiabi"], detection.sheets)
+    return kind, detection
+
+
+def _is_kiabi(data: bytes) -> bool:
+    try:
+        return kiabi_so.is_order_file(data)
+    except BaseException as exc:         # (a Rust panic inside calamine is not an Exception)
+        if not is_error(exc):
+            raise
+        return False

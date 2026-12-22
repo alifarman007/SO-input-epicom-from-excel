@@ -1,5 +1,5 @@
-"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio, account])
--> report."""
+"""The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio, account,
+style]) -> report."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 
 import dockers_so
 import dunnes_so
+import kiabi_so
 import quince_so
 import so_builder
 import uniqlo_so
@@ -44,6 +45,9 @@ class Customer:
     # the names of the ones that are coming; sent in the field 'account'; () for every other customer
     accounts: tuple[tuple[str, str], ...] = ()
     accounts_coming: tuple[str, ...] = ()
+    # a customer whose file does not have the style number (Kiabi): the page asks for it next to the upload; sent in
+    # the field 'style'
+    needs_style: bool = False
 
     def info(self) -> dict[str, Any]:
         """The entry in GET /api/customers."""
@@ -51,7 +55,7 @@ class Customer:
                 "extensions": list(self.extensions), "extra_fields": list(self.extra_fields),
                 "ratio_sizes": list(self.ratio_sizes) or None,
                 "accounts": [{"id": i, "name": n} for i, n in self.accounts] or None,
-                "accounts_coming": list(self.accounts_coming) or None}
+                "accounts_coming": list(self.accounts_coming) or None, "needs_style": self.needs_style}
 
 
 CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
@@ -73,6 +77,9 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
              "a Dockers Liverpool Order Commit file", (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}),
              ("po", "upc"), f"dockers-so {dockers_so.__version__}", accounts=tuple(dockers_so.ACCOUNTS.items()),
              accounts_coming=dockers_so.COMING_ACCOUNTS),
+    Customer("kiabi", "Kiabi", "Order Commit file (one style per file)", "a Kiabi Order Commit file",
+             (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}), ("shipment",), f"kiabi-so {kiabi_so.__version__}",
+             needs_style=True),
 )}
 READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
@@ -185,6 +192,31 @@ def _account_error(customer: Customer, exc: Exception) -> PortalError:
     coming = ", ".join(customer.accounts_coming)
     return PortalError("BAD_REQUEST", f"account: {exc}", 400,
                        f"Use one of these accounts: {usable}. These are coming and cannot be used yet: {coming}.")
+
+
+def parse_style(customer: Customer, value: str | None) -> str | None:
+    """The style number sent in the field 'style', checked (what comes after an @ is left out); None when none was sent.
+
+    Only for a customer whose file does not have it (Kiabi); BAD_REQUEST for any other customer, and for a text that
+    cannot be a style number. Without one, the extractor takes it from the file name (else STYLE_MISSING).
+    """
+    if not customer.needs_style:
+        if value is None or not value.strip():
+            return None
+        raise PortalError("BAD_REQUEST", f"{customer.name} files have the style numbers in them, so the field 'style' is "
+                                         "not used for them; it is for Kiabi only.", 400,
+                          "Send the order file without style.")
+    try:
+        return kiabi_so.clean_style(value)
+    except kiabi_so.StyleError as exc:
+        raise _style_error(exc) from exc
+
+
+def _style_error(exc: kiabi_so.StyleError) -> PortalError:
+    if isinstance(exc, kiabi_so.StyleMissingError):
+        return PortalError("STYLE_MISSING", str(exc), 400, "Type the style no. (API: the field 'style'), then read the "
+                                                           "file again.")
+    return PortalError("BAD_REQUEST", f"style: {exc}", 400, "Send the style number of the file, e.g. FKS27SDBROD.")
 
 
 def _both_hint(customer: Customer) -> str:
@@ -300,12 +332,13 @@ class Registry:
 
     def run(self, customer_id: str, data: bytes, name: str, data2: bytes | None = None,
             name2: str | None = None, size_ratio: dict[str, Any] | None = None,
-            account: str | None = None) -> dict[str, Any]:
+            account: str | None = None, style: str | None = None) -> dict[str, Any]:
         """The extractor's report (unchanged). Blocking: call it in a worker thread.
 
         ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo). ``size_ratio``: the size
         ratio of a customer whose file has no sizes (Quince; see parse_size_ratio). ``account``: the account of
-        a customer with accounts (Dockers; see parse_account).
+        a customer with accounts (Dockers; see parse_account). ``style``: the style number of the file of a customer
+        whose file does not have it (Kiabi; see parse_style); None: the one in the file name, else STYLE_MISSING.
         InputFileError -> INVALID_FILE, MasterDataError -> MASTER_DATA_ERROR; any other exception is
         raised as is (the caller turns it into INTERNAL_ERROR).
         """
@@ -326,9 +359,15 @@ class Registry:
                 return quince_so.extract_orders(data, name=name, size_ratios=size_ratio)
             if customer_id == "dockers":
                 return dockers_so.extract_orders(data, name=name, account=account)
+            if customer_id == "kiabi":
+                return kiabi_so.extract_orders(data, name=name, style=style)
             return walmart_so.extract_orders(data, name=name)
         except dockers_so.AccountError as exc:      # (checked before, in parse_account; first: it is a DockersError)
             error = _account_error(customer, exc)
+            error.customer, error.file = customer_id, shown
+            raise error from exc
+        except kiabi_so.StyleError as exc:
+            error = _style_error(exc)
             error.customer, error.file = customer_id, shown
             raise error from exc
         except quince_so.SizeRatioError as exc:     # (checked before, in parse_size_ratio)
@@ -338,7 +377,7 @@ class Registry:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
                               file=name) from exc
         except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
-                uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError) as exc:
+                uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError, kiabi_so.KiabiError) as exc:
             hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
                     f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
             raise PortalError("INVALID_FILE", str(exc), 422, hint, customer=customer_id, file=shown) from exc

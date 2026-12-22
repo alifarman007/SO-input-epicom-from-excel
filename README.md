@@ -1,15 +1,207 @@
-# SO input builders
+# SO Portal: customer order Excel → sales order lines
 
-One folder per customer; each is a self-contained project (code, data, tests).
+Every customer sends its orders in its own Excel format. **SO Portal** reads that file and gives back
+clean sales order lines (style, colour, size, delivery date, quantity) as JSON or Excel, with checks
+against the file's own totals. The lines are then ready to go into the ERP (Epicoms).
 
-| Folder | Customer |
+Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dockers (Liverpool), Kiabi**.
+
+## Demo video
+
+[![Watch the SO Portal demo video](promo/shots/03-walmart-result-top.png)](promo/out/SO-Portal-promo-small.mp4)
+
+▶ **Click the picture to watch the demo (1 min 36 s)**: [SO-Portal-promo-small.mp4](promo/out/SO-Portal-promo-small.mp4)
+(smaller file) · [full quality](promo/out/SO-Portal-promo.mp4) · [subtitles (.srt)](promo/out/SO-Portal-promo.srt)
+
+---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Running the portal](#running-the-portal)
+- [Using the portal](#using-the-portal)
+- [Command line (one customer, no web page)](#command-line-one-customer-no-web-page)
+- [Settings](#settings)
+- [Tests](#tests)
+- [Project structure](#project-structure)
+- [More documentation](#more-documentation)
+
+## What it does
+
+1. You choose the customer and drop its order Excel file on the page.
+2. The portal reads the file and checks it: the lines found must add up to the totals in the file.
+   The result is **PASS** (ready for the ERP) or **CHECK FAILED**, with the reasons listed.
+3. You see every order line in a table with Excel-style column filters.
+4. You give each line a **file number** (loaded from CIMS), and for Walmart you can work out the delivery date.
+5. You copy or download the result as **JSON**, download it as **Excel**, or **Send to Epicoms**.
+   A revised order becomes Version 2, 3, … and the page shows what changed.
+
+The files are read in memory and never saved on the server.
+
+| Customer | File it sends | Notes |
+|---|---|---|
+| Amazon | Order Commit file (Vendor Central) | uses the ASIN master data in `amazon/data/masters/` |
+| Dunnes Stores | Order Commit file (PO sheets + SKU sheet) | |
+| Walmart | AEX file (Store Summary + Pack Details) | in-store date − 80 days = delivery date (button on the page) |
+| Uniqlo / GU | **two files**: Raw Material Order List + Finished Goods Order List | joined on Order Plan Number |
+| Quince | Forecast file (no sizes) | you type the size ratio % on the page |
+| Dockers | Liverpool order file (sheet EPIC) | other accounts are coming |
+| Kiabi | Order Commit file of one style | you type the style number on the page (or put it in the file name) |
+
+## Requirements
+
+- **Windows 10/11** (the commands below use PowerShell; Linux and macOS work too, using `.venv/bin/` instead of `.venv\Scripts\`)
+- **Python 3.11 or newer** (developed on Python 3.12)
+- **Git**
+- A web browser (Chrome, Edge or Firefox)
+
+## Installation
+
+```powershell
+# 1. Get the code
+git clone https://github.com/alifarman007/SO-input-epicom-from-excel.git
+cd SO-input-epicom-from-excel
+
+# 2. Create the shared virtual environment (one for the whole project)
+python -m venv .venv
+
+# 3. Install the portal; it installs the seven customer extractors too
+cd portal
+..\.venv\Scripts\python -m pip install --upgrade pip
+..\.venv\Scripts\python -m pip install -r requirements.txt
+
+# 4. (optional) Install the test tools
+..\.venv\Scripts\python -m pip install -r requirements-dev.txt
+```
+
+If PowerShell refuses to run scripts, you don't need to activate the venv: the commands above call
+`..\.venv\Scripts\python` directly.
+
+## Running the portal
+
+From the `portal` folder:
+
+```powershell
+..\.venv\Scripts\so-portal                  # http://127.0.0.1:8000  (this computer only)
+..\.venv\Scripts\so-portal --port 8080      # another port
+..\.venv\Scripts\so-portal --host 0.0.0.0   # reachable by other computers on the network
+```
+
+Then open **http://127.0.0.1:8000** in the browser. Stop the portal with **Ctrl+C**.
+
+- Interactive API documentation: http://127.0.0.1:8000/docs
+- Health check: http://127.0.0.1:8000/api/health
+
+### Loading file numbers from CIMS
+
+The file numbers come from the CIMS API, which needs credentials. Set them before you start the portal:
+
+```powershell
+$env:SO_PORTAL_FILE_API_AUTH = "Basic <your-credentials>"   # this window only
+setx SO_PORTAL_FILE_API_AUTH "Basic <your-credentials>"    # saved for new windows
+```
+
+Without this setting the portal still works, but the File numbers card can't load the list.
+
+## Using the portal
+
+1. **Choose the customer** (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi).
+2. **Drop the Excel file** on the page (or click to choose). For Uniqlo, drop both files.
+   - Quince: fill in the **Size ratio %** card and press **Calculate**.
+   - Kiabi: type the **Style no.** (if it is not already in the file name).
+3. Read the result: **PASS** or **CHECK FAILED**, the totals, and any warnings.
+4. **Assign file numbers**: select lines (click, Shift+click, or the header box), choose a file number, press **Assign**.
+5. Use the **column filters** (as in Excel) to find lines; **Download Excel** saves the lines shown.
+6. **Copy JSON / Download JSON** for the ERP, or **Send to Epicoms**.
+
+> **Send to Epicoms is in test mode.** Until the Epicoms APIs are connected, the portal keeps what is sent in
+> `portal/data/epicoms-test/` (not in git). Delete that folder to start again from nothing.
+
+Try it with the sample file `dunnes/data/input/Dunnes_order_commit_file.xlsx`.
+
+### Using the API
+
+```powershell
+curl.exe -F "file=@Dunnes_order_commit_file.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract
+```
+
+All endpoints, fields and error codes are listed in [portal/README.md](portal/README.md#api).
+
+## Command line (one customer, no web page)
+
+Each customer folder is also a command line tool that writes the JSON to `output/`:
+
+```powershell
+cd dunnes
+..\.venv\Scripts\dunnes-so data\input\Dunnes_order_commit_file.xlsx
+..\.venv\Scripts\dunnes-so --help
+```
+
+| Customer | Command |
 |---|---|
-| [amazon/](amazon/) | Amazon (Order Commit file → quantity per style / colour / size / delivery date JSON) |
-| [dunnes/](dunnes/) | Dunnes (Order Commit file → quantity per PO / style / colour / size JSON) |
-| [walmart/](walmart/) | Walmart (AEX file → quantity per source / style / colour / size / delivery date JSON) |
-| [uniqlo/](uniqlo/) | Uniqlo / GU (Raw Material Order List + Finished Goods Order List, joined on Order Plan Number → quantity per order plan / style / colour / size / delivery date JSON) |
-| [quince/](quince/) | Quince (forecast file: units per style / colour, no sizes → split into sizes by the size ratio % from the buyer's mail → quantity per style / colour / size / delivery date JSON) |
-| [dockers/](dockers/) | Dockers (Liverpool order file, sheet EPIC → quantity per PO / style / UPC / colour / size / delivery date JSON; IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming) |
-| [portal/](portal/) | Portal: web page + API over the six extractors |
+| Amazon | `so-builder` |
+| Dunnes | `dunnes-so` |
+| Walmart | `walmart-so` |
+| Uniqlo | `uniqlo-so` |
+| Quince | `quince-so` |
+| Dockers | `dockers-so` |
+| Kiabi | `kiabi-so` |
+| Portal | `so-portal` |
 
-Shared virtual environment: `.venv/` at this level. Run a customer's commands from inside its folder, e.g. `cd amazon`.
+## Settings
+
+Set these as environment variables before you start the portal. Every one is optional.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SO_PORTAL_MAX_UPLOAD_MB` | `50` | largest file, in MB |
+| `SO_PORTAL_AMAZON_MASTER` | `amazon/data/masters` | the Amazon ASIN master data (a file or a folder) |
+| `SO_PORTAL_MAX_JOBS` | `2` | files processed at the same time |
+| `SO_PORTAL_FILE_API_URL` | the CIMS file list address | where the file numbers come from |
+| `SO_PORTAL_FILE_API_AUTH` | (none) | the CIMS credentials (never shown or logged) |
+| `SO_PORTAL_EPICOMS_STORE` | `portal/data/epicoms-test` | Send to Epicoms, test mode: where sent orders are kept |
+
+## Tests
+
+Each folder has its own tests (pytest):
+
+```powershell
+cd portal
+..\.venv\Scripts\python -m pytest -q
+```
+
+For a customer folder, install its test tools first, then run the tests in that folder:
+
+```powershell
+cd dunnes
+..\.venv\Scripts\python -m pip install -r requirements-dev.txt
+..\.venv\Scripts\python -m pytest -q
+```
+
+## Project structure
+
+```
+SO-input-epicom-from-excel/
+├── portal/     web page + HTTP API over all seven customers (FastAPI)  ← start here
+├── amazon/     Amazon extractor        (so_builder)
+├── dunnes/     Dunnes Stores extractor (dunnes_so)
+├── walmart/    Walmart extractor       (walmart_so)
+├── uniqlo/     Uniqlo / GU extractor   (uniqlo_so)
+├── quince/     Quince extractor        (quince_so)
+├── dockers/    Dockers extractor       (dockers_so)
+├── kiabi/      Kiabi extractor         (kiabi_so)
+├── promo/      the demo video: scenes, voiceover, screenshots, out/ (the MP4 files)
+├── _archive/   older versions
+└── .venv/      the shared Python environment (not in git)
+```
+
+Each customer folder is a self-contained Python package with its code (`src/`), sample files (`data/`)
+and tests (`tests/`).
+
+## More documentation
+
+- [portal/README.md](portal/README.md): every portal feature, the API, error codes and logs
+- Each customer folder's README covers its file format, its checks and its JSON:
+  [amazon](amazon/) · [dunnes](dunnes/) · [walmart](walmart/) · [uniqlo](uniqlo/) · [quince](quince/) · [dockers](dockers/) · [kiabi](kiabi/)

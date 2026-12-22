@@ -27,7 +27,7 @@ from .errors import PortalError
 # The buyer name sent to the service for each customer. The page shows it and can ask for another
 # one (e.g. "GU" for a Uniqlo order), and the API takes ?buyer=... for the same.
 BUYERS: dict[str, str] = {"amazon": "Amazon", "dunnes": "Dunnes", "walmart": "Walmart", "uniqlo": "Uniqlo",
-                          "quince": "Quince", "dockers": "Dockers"}
+                          "quince": "Quince", "dockers": "Dockers", "kiabi": "Kiabi"}
 SUCCESS = "1002"
 MAX_ANSWER_BYTES = 5 * MB
 MAX_BUYER_CHARS = 100

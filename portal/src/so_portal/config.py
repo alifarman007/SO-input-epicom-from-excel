@@ -16,6 +16,8 @@ MB = 1024 * 1024
 DEFAULT_AMAZON_MASTER = AMAZON_PROJECT / "data" / "masters"
 # CIMS: the buyer's active file numbers (POST {"buyer": "Amazon"}); the page assigns each order line to one
 DEFAULT_FILE_API_URL = "https://data2.epicbd.com/CIMS_API/CIMSAPI/OrderMaster/GetBuyerWiseActiveFileList"
+# Send to Epicoms: until the Epicoms APIs are given, what is sent is kept here (the test store, see epicoms.py)
+DEFAULT_EPICOMS_STORE = Path(__file__).resolve().parents[2] / "data" / "epicoms-test"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -31,6 +33,9 @@ class Settings:
     ``file_api_url``: the CIMS service that lists a buyer's active file numbers; ``file_api_auth``: what
     it needs to let the portal in, as in Postman: an Authorization value ("Basic …", "Bearer …") or a
     whole header line ("X-Api-Key: …"); never shown or logged. ``file_api_timeout``: seconds to wait.
+
+    ``epicoms_store``: the folder of the Epicoms test store (what "Send to Epicoms" sent, until the Epicoms APIs
+    are connected).
     """
 
     max_upload_mb: float = 50.0
@@ -39,6 +44,7 @@ class Settings:
     file_api_url: str = DEFAULT_FILE_API_URL
     file_api_auth: str | None = field(default=None, repr=False)
     file_api_timeout: float = 20.0
+    epicoms_store: Path = DEFAULT_EPICOMS_STORE
 
     def __post_init__(self) -> None:
         size = self.max_upload_mb
@@ -48,6 +54,7 @@ class Settings:
         if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
             raise ConfigError(f"SO_PORTAL_MAX_JOBS must be a whole number of 1 or more (got {jobs!r}).")
         object.__setattr__(self, "amazon_master", Path(self.amazon_master))
+        object.__setattr__(self, "epicoms_store", Path(self.epicoms_store))
         url = str(self.file_api_url or "").strip()
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc or _CONTROL.search(url) or " " in url:
@@ -69,7 +76,7 @@ class Settings:
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
         """Settings from SO_PORTAL_MAX_UPLOAD_MB, SO_PORTAL_AMAZON_MASTER, SO_PORTAL_MAX_JOBS,
-        SO_PORTAL_FILE_API_URL and SO_PORTAL_FILE_API_AUTH.
+        SO_PORTAL_FILE_API_URL, SO_PORTAL_FILE_API_AUTH and SO_PORTAL_EPICOMS_STORE.
 
         A variable that is not set (or empty) keeps its default; a wrong value raises ConfigError.
         """
@@ -96,6 +103,9 @@ class Settings:
         raw = _value(env, "SO_PORTAL_FILE_API_AUTH")
         if raw is not None:
             values["file_api_auth"] = raw
+        raw = _value(env, "SO_PORTAL_EPICOMS_STORE")
+        if raw is not None:
+            values["epicoms_store"] = Path(raw).expanduser()
         return cls(**values)  # type: ignore[arg-type]
 
 

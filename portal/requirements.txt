@@ -8,4 +8,5 @@ python-multipart==0.0.34
 -e ../uniqlo
 -e ../quince
 -e ../dockers
+-e ../kiabi
 -e .

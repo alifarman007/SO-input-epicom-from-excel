@@ -30,6 +30,8 @@ UNIQLO_RM = ROOT / "uniqlo" / "data" / "input" / "RawMaterialOrderListReport - 2
 UNIQLO_FG = ROOT / "uniqlo" / "data" / "input" / "FinishedGoodsOrderList (97) 1.xls"     # a real BIFF .xls
 QUINCE_FILE = ROOT / "quince" / "data" / "input" / "F1-- Forecast Epic 1202.xlsx"
 DOCKERS_FILE = ROOT / "dockers" / "liverpool" / "Liverpool Size Breakdown Qty rework for CIMS Update.xlsx"
+KIABI_FKS27 = ROOT / "kiabi" / "FKS27SDBROD@EA1601.xlsx"
+KIABI_FSW26 = ROOT / "kiabi" / "FSW26PBAGGY.xlsx"
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
@@ -128,6 +130,18 @@ def dockers_liverpool(rows: list[list[Any]] | None = None) -> bytes:
     (the last one has no UPC; its style is the number 59409)."""
     rows = rows if rows is not None else DOCKERS_ROWS
     return workbook({"EPIC": [["", "", "", "", "", "", "", "", "", "", "", 14], DOCKERS_HEADER, *rows]})
+
+
+def kiabi_order(sheet: str = "Sheet") -> bytes:
+    """A small Kiabi order file (one style, two heading rows, the shipment's cells only in its first row): shipments 005
+    (2 colours) and 006, 4 lines, 10 units. The style number is not in it."""
+    return workbook({sheet: [
+        ["Shipment", "FCR Negotiated Date (*)", "Shipment Orders", "", "", "", "", "Supplier Confirmed Total Qty"],
+        ["", "", "Order", "Colorway", "Supply Plan Qty", "Supplier Confirmed Qty", "Purchase Plan  Size Breakdown Qty"],
+        ["Report", "", "", "", 10, 10],
+        ["005", DAY, "GREY", "GREY", 3, 3, "36:2; 34:1", 6],
+        ["", "", "BLUE", "BLUE", 3, 3, "34:3"],
+        ["006", datetime(2027, 2, 9), "GREY", "GREY", 4, 4, "34:4", 4]]})
 
 
 def upload2(client: TestClient, first: tuple[str, bytes | Path], second: tuple[str, bytes | Path] | None,
