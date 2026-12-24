@@ -11,6 +11,12 @@ Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dock
 <!-- PLAYABLE VIDEO: on github.com, edit this file and drag promo/out/SO-Portal-promo-readme.mp4 onto the empty line below. -->
 
 
+https://github.com/user-attachments/assets/1f6b31c0-a2a2-4b99-9cf1-4f7fcff2352a
+
+
+
+
+
 If the player does not show above, click the picture to watch the demo (1 min 37 s):
 
 [![Watch the SO Portal demo video](promo/shots/03-walmart-result-top.png)](promo/out/SO-Portal-promo.mp4)
