@@ -2,6 +2,10 @@
 fastapi==0.166.0
 uvicorn==0.56.0
 python-multipart==0.0.34
+# The Excel readers, pinned to the versions the extractors are tested with (each folder's requirements.txt);
+# without these lines a fresh install takes the newest python-calamine, and the Next tests fail on 0.11.0.
+python-calamine==0.10.0
+openpyxl==3.1.5
 -e ../amazon
 -e ../dunnes
 -e ../walmart
