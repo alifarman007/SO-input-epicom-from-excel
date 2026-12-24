@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 import dockers_so
 import dunnes_so
 import kiabi_so
+import next_so
 import quince_so
 import so_builder
 import uniqlo_so
@@ -22,7 +23,7 @@ from dunnes_so.excel import UNSUPPORTED_SUFFIXES as DUNNES_REFUSED_SUFFIXES
 from so_builder.master import master_files
 
 from .detect import FORMAT_NAMES, Detection
-from .errors import PortalError, is_error
+from .errors import PortalError, busy, is_error
 
 log = logging.getLogger("so_portal")
 
@@ -80,6 +81,9 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
     Customer("kiabi", "Kiabi", "Order Commit file (one style per file)", "a Kiabi Order Commit file",
              (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}), ("shipment",), f"kiabi-so {kiabi_so.__version__}",
              needs_style=True),
+    Customer("next", "Next", "Contract Confirmation Report", "a Next Contract Confirmation Report",
+             (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}), ("po", "type", "delivery_no", "item_option"),
+             f"next-so {next_so.__version__}"),
 )}
 READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
@@ -87,6 +91,10 @@ RATIO_HINT = ('Send the size ratio as JSON in the field size_ratio: {"*": {"XS":
               '(percent per size, adding up to 100; "*" = every style, or name a style: {"W-LKT-54": {...}}).')
 MASTER_HINT = ("The Amazon master data on the server must be fixed: put the ASIN master file in the master "
                "data folder (SO_PORTAL_AMAZON_MASTER), then try again.")
+SAVE_AGAIN_HINT = ("Open the file in Excel, delete any stray value far outside the table (Ctrl+End goes to the last "
+                   "cell), save it as .xlsx (Excel Workbook) and upload the saved file.")
+TOO_BIG_HINT = ("Check that no text in the file is far too long (an Excel cell holds at most 32,767 characters); a "
+                "report with that many order lines must be sent in parts.")
 
 
 # --- which customer ----------------------------------------------------------------------------
@@ -361,6 +369,8 @@ class Registry:
                 return dockers_so.extract_orders(data, name=name, account=account)
             if customer_id == "kiabi":
                 return kiabi_so.extract_orders(data, name=name, style=style)
+            if customer_id == "next":           # in a process of its own: nothing in the file can stop the portal
+                return next_so.isolated.extract_orders(data, name=name)
             return walmart_so.extract_orders(data, name=name)
         except dockers_so.AccountError as exc:      # (checked before, in parse_account; first: it is a DockersError)
             error = _account_error(customer, exc)
@@ -373,13 +383,18 @@ class Registry:
         except quince_so.SizeRatioError as exc:     # (checked before, in parse_size_ratio)
             raise PortalError("BAD_REQUEST", f"size_ratio: {exc}", 400, RATIO_HINT, customer=customer_id,
                               file=shown) from exc
+        except next_so.isolated.Busy as exc:        # (first: it is a NextError)
+            raise busy(str(exc), shown) from exc
         except so_builder.MasterDataError as exc:
             raise PortalError("MASTER_DATA_ERROR", str(exc), 503, MASTER_HINT, customer=customer_id,
                               file=name) from exc
         except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
-                uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError, kiabi_so.KiabiError) as exc:
+                uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError, kiabi_so.KiabiError,
+                next_so.NextError) as exc:
             hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
                     f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
+            if isinstance(exc, next_so.UnreadableFile):        # (a sheet too big or odd to read: not a wrong file)
+                hint = TOO_BIG_HINT if getattr(exc, "kind", None) == "too_big" else SAVE_AGAIN_HINT
             raise PortalError("INVALID_FILE", str(exc), 422, hint, customer=customer_id, file=shown) from exc
 
 

@@ -279,8 +279,8 @@ def test_second_file(client):
 def test_not_detected(client):
     body = error_of(extract(client, workbook({"Forecast": [["Style", "Units"]]}), "f.xlsx"), 422,
                     "CUSTOMER_NOT_DETECTED")
-    assert body["error"]["hint"] == ("Choose the customer (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers or "
-                                     "Kiabi) and upload it again.")
+    assert body["error"]["hint"] == ("Choose the customer (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, "
+                                     "Kiabi or Next) and upload it again.")
     # another customer's sheet next to a "Detail" sheet: that customer (Detail counts only when nothing else matches)
     both = workbook({"Store Summary": [["x"]], "Detail": [["x"]]})
     body = extract(client, both, "both.xlsx").json()

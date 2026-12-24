@@ -83,7 +83,7 @@
           <dl class="api-fields">
             <dt><code>file</code></dt><dd>The order workbook (required).</dd>
             <dt><code>file2</code></dt><dd>Uniqlo only: its second file. Uniqlo sends the Raw Material Order List Report and the Finished Goods Order List, in either order.</dd>
-            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code>, <code>dockers</code> or <code>kiabi</code>.</dd>
+            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code>, <code>dockers</code>, <code>kiabi</code> or <code>next</code>.</dd>
             <dt><code>size_ratio</code></dt><dd>Quince only (its file has no sizes): the size ratio as JSON, e.g. <code>{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}}</code>; percent per size, adding up to 100; <code>"*"</code> = every style, or name a style. Without it there are no order lines.</dd>
             <dt><code>account</code></dt><dd>Dockers only: its account, <code>liverpool</code> (the default). IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming.</dd>
             <dt><code>style</code></dt><dd>Kiabi only: the style number of the file (it is not in the file), e.g. <code>FKS27SDBROD</code>. Not needed when the file name has it (<code>FKS27SDBROD@EA1601.xlsx</code>).</dd>
@@ -95,6 +95,7 @@
           <p class="muted small">Quince: the units of the file's last month column are split into sizes by <code>size_ratio</code>; <code>delivery_date</code> is the file's Export Date.</p>
           <p class="muted small">Dockers (Liverpool): each line also has <code>po</code> and <code>upc</code>; <code>quantity</code> is the file's Final QTY, <code>size</code> its SIZE column.</p>
           <p class="muted small">Kiabi: each line also has <code>shipment</code>; <code>size</code> and <code>quantity</code> come from Purchase Plan Size Breakdown Qty and must add up to Supplier Confirmed Qty, <code>delivery_date</code> is the FCR Negotiated Date.</p>
+          <p class="muted small">Next: each line also has <code>po</code> (Contract No), <code>type</code>, <code>delivery_no</code> and <code>item_option</code>; <code>style</code> is the item number and description (<code>355889-PULL ON BROWN BG</code>), <code>colour</code> comes from the description, and <code>delivery_date</code> is the Ex-Factory Date. Quantities are whole pieces that add up to each delivery's Total.</p>
           <p class="api-rule">Import into the ERP only when <code>status</code> is <code>"PASS"</code>.</p>
           <p>Any other HTTP status returns <code>{"status": "ERROR", "error": {"code", "message", "hint", "id"}}</code>.</p>
           <p><span class="method">GET</span> <code>/api/file-numbers?customer=amazon</code> <span class="muted">the buyer's active file numbers (from CIMS), to give each order line a file number; <code>buyer=</code> asks for another buyer name</span></p>

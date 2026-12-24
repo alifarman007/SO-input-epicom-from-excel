@@ -100,6 +100,7 @@ def test_health(client):
     assert body["customers"]["quince"] == {"ready": True, "tool": "quince-so 1.0.0", "error": None}
     assert body["customers"]["dockers"] == {"ready": True, "tool": "dockers-so 1.0.0", "error": None}
     assert body["customers"]["kiabi"] == {"ready": True, "tool": "kiabi-so 1.0.0", "error": None}
+    assert body["customers"]["next"] == {"ready": True, "tool": "next-so 1.0.0", "error": None}
 
 
 def test_customers(client):
@@ -127,7 +128,10 @@ def test_customers(client):
          "accounts_coming": ["IAC", "RETRO", "ORBICO", "KARMA", "BR", "MODALUX"], "needs_style": False},
         {"id": "kiabi", "name": "Kiabi", "file": "Order Commit file (one style per file)", "file2": None,
          "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["shipment"], "ratio_sizes": None,
-         "accounts": None, "accounts_coming": None, "needs_style": True}]}
+         "accounts": None, "accounts_coming": None, "needs_style": True},
+        {"id": "next", "name": "Next", "file": "Contract Confirmation Report", "file2": None,
+         "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["po", "type", "delivery_no", "item_option"],
+         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False}]}
 
 
 def test_max_upload_mb_shown_as_set(make_client, tmp_path):
@@ -257,7 +261,7 @@ def test_wrong_customer(client):
 def test_invalid_customer(client):
     body = error_of(upload(client, sample(DUNNES_ORDER), customer="Tesco"), 400, "INVALID_CUSTOMER")
     assert body["error"]["message"] == ("Unknown customer 'Tesco'. Use one of: auto, amazon, dunnes, walmart, uniqlo, "
-                                        "quince, dockers, kiabi.")
+                                        "quince, dockers, kiabi, next.")
     assert body["customer"] is None and body["file"] is None
 
 

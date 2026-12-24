@@ -1,4 +1,4 @@
-# so_portal: web page + API over the seven extractors
+# so_portal: web page + API over the eight extractors
 
 A light local web portal and HTTP API. Upload a customer order Excel file and get the order lines
 (style, colour, size, delivery date, quantity) as JSON, ready to be put into the ERP:
@@ -12,9 +12,10 @@ A light local web portal and HTTP API. Upload a customer order Excel file and ge
 | `quince` | Forecast file (sheet 'Detail'), **no sizes**: + the size ratio (% per size, field `size_ratio`); .xlsx .xlsm .xls | [quince/](../quince/) `quince_so` |
 | `dockers` | Liverpool Order Commit file (sheet 'EPIC'), account `liverpool` (field `account`); .xlsx .xlsm .xls | [dockers/](../dockers/) `dockers_so` |
 | `kiabi` | Order Commit file of one style, **no style number**: + the style no. (field `style`, or in the file name); .xlsx .xlsm .xls | [kiabi/](../kiabi/) `kiabi_so` |
+| `next` | Contract Confirmation Report of one booking (sheet named after the supplier); .xlsx .xlsm .xls | [next/](../next/) `next_so` |
 
 On the page the user chooses the customer (there is no Auto-detect button); the API can still recognise
-it from the sheet names (`customer=auto`). For Uniqlo the page takes both files, dropped together or one
+it from the sheet names (Kiabi and Next: from the headings; `customer=auto`). For Uniqlo the page takes both files, dropped together or one
 after the other, and asks for the second one until it has it. The page shows the result and the JSON;
 the API returns the same JSON. **Files are processed in memory and never saved**: nothing is kept
 after the answer is sent. (While an upload over 1 MB is being received, the web framework buffers it
@@ -34,8 +35,8 @@ Assignments live only in the page: the page asks before a new file, another cust
 closing the page would lose file numbers that were not copied or downloaded as JSON (Download Excel does not
 count).
 
-**Column filters.** Every column of the order lines (PO / Order plan / Source / Shipment, Style, UPC, Colour, Size, dates,
-Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
+**Column filters.** Every column of the order lines (PO / Type / Delivery no. / Order plan / Source / Shipment, Style, UPC,
+Colour, Size, Item / Option, dates, Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
 number of lines; **type** in its search box to find values (the values found are ticked), or **tick** the ones
 to show. The table follows at once; **OK** (Enter, or a click outside) keeps the filter, **Cancel** (Escape)
 puts back the one before. Each list only shows the values left by the other filters, the filter box and the
@@ -51,8 +52,9 @@ their widths, and the list of filters in use is updated when it closes.
 **Download Excel.** The button right of the line count, above the table, downloads the lines the table shows
 as an Excel workbook (`{file}_orders.xlsx`), for every customer: all the lines that the filter box, the switch
 and the column filters leave (with none, every line of the file), not only the rows drawn on screen; text
-typed in the filter box just before counts too. One sheet "Order lines" with the table's columns (PO / Order
-plan / Source / Shipment, Style, UPC, Colour, Size, In-store date, Delivery date, Quantity, File no). An empty field is an
+typed in the filter box just before counts too. One sheet "Order lines" with the table's columns (PO / Type / Delivery
+no. / Order plan / Source / Shipment, Style, UPC, Colour, Size, Item / Option, In-store date, Delivery date, Quantity,
+File no). An empty field is an
 empty cell. Texts stay texts, exactly as in the file (a size "8", a PO "87804" or a UPC "198627125845" is not
 turned into a number; Excel's green "number stored as text" marks are switched off), quantities are numbers
 (1,260), dates are real Excel dates shown as yyyy-mm-dd; Source is written as the table writes it ("Store IS").
@@ -153,12 +155,24 @@ sizes). When the units of the lines and the confirmed units differ, the box "Sup
 confirmed is no order. The Supply Plan columns are not read. A file that was sorted, lost the first row of a shipment, or has
 rows twice in Excel is CHECK FAILED too. See [kiabi/](../kiabi/) for the rules.
 
+**Next: one booking, one line per size.** A Next file is the Contract Confirmation Report of one booking. Its style is
+the Item Number and the Item Description side by side, e.g. `355889-PULL ON BROWN BG`, and the colour is taken from the
+description (`Brown`). `po` is the Contract No, `type` is the Type (Online or Retail), `delivery_no` is the Delivery,
+`size` comes from the Size rows, `item_option` is the Item / Option code of that size and `delivery_date` is the
+Ex-Factory Date. One item can have several deliveries, each with its own type, Contract No and date. The file's
+quantities have decimals (Excel shows them as whole numbers), so they are rounded to whole pieces in a way that makes
+each delivery add up to its Total. The order lines have one line per delivery and size. On the page the table has the
+columns Type and Delivery no. (after PO) and Item / Option (after Size), and the facts show the Booking ref, and
+**Totals** (the deliveries' Totals added up) when the lines do not add up to them; when a delivery has no Total, neither
+Totals nor "Checked with Total" is shown (the warning NOT_CHECKED says so). A row of a delivery that cannot be read (its
+label changed, a heading row deleted) is an error, never a delivery lost in silence. See [next/](../next/) for the rules.
+
 ## Setup
 
 From this folder (`portal/`), with the shared virtual environment one level up:
 
 ```powershell
-..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 7 extractors
+..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 8 extractors
 ..\.venv\Scripts\python -m pip install -r requirements-dev.txt   # + pytest, httpx, openpyxl (for the tests)
 ```
 
@@ -184,7 +198,7 @@ from the internet). `python -m so_portal` works too. Stop with Ctrl+C.
 | POST | `/api/epicoms/check` | JSON `{customer, account, orders}`: 200 `{mode, found, so_id, version, previous, summary, changes, carry}`: the version this upload becomes and what changed since the version sent last |
 | POST | `/api/epicoms/send` | JSON `{so_id, version, report}`: 200 `{status: "SENT", so_id, version, sent_at, …}`: Send to Epicoms (test mode: kept on the server) |
 
-`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo`, `quince`, `dockers` or `kiabi`; case
+`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo`, `quince`, `dockers`, `kiabi` or `next`; case
 and spaces are ignored. It may also be a query parameter (`/api/extract?customer=walmart`); the form field wins.
 
 `file2`: **Uniqlo only**, its second file. Uniqlo sends the Raw Material Order List Report and the
@@ -238,19 +252,22 @@ else:                                # the error envelope
 Three keys first, then every key of the extractor's report, unchanged and in its order:
 
 ```
-customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince" | "dockers" | "kiabi"
-customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince" | "Dockers" | "Kiabi"
-detected           true = recognised from the sheet names; false = chosen by the caller
+customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince" | "dockers" | "kiabi" | "next"
+customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince" | "Dockers" | "Kiabi" | "Next"
+detected           true = recognised from the sheet names (Kiabi, Next: the headings); false = chosen by the caller
 status             "PASS" | "CHECK FAILED"
 message            one sentence
 file               the uploaded file name (Uniqlo: "<raw material file> + <finished goods file>", and
                    files.raw_material / files.finished_goods)
 account, account_name  Dockers only, right after file: "liverpool", "Liverpool"
 style, style_in_file_name  Kiabi only, right after file: the style number used; the one in the file name, or null
+supplier, booking_ref  Next only, right after file: the supplier and the booking ref, or null
 orders[]           {style, colour, size, delivery_date, quantity}  + po (Dunnes) / source (Walmart) /
-                   order_plan_number (Uniqlo) / po + upc (Dockers) / shipment (Kiabi)
+                   order_plan_number (Uniqlo) / po + upc (Dockers) / shipment (Kiabi) / po + type + delivery_no +
+                   item_option (Next)
 totals             lines, quantity, ... (per customer; Quince also file_quantity, the units in the file; Kiabi also
-                   confirmed_quantity, the Supplier Confirmed Qty)
+                   confirmed_quantity, the Supplier Confirmed Qty; Next also deliveries, and file_quantity, the
+                   Totals of its deliveries added up)
 validation         the checks against the file's own totals
 errors[], warnings[]
 ...                customer-specific keys (master, pos, sku, sources, styles, aex, ...)
@@ -290,6 +307,7 @@ each once, in the service's order. Nothing is saved. The buyer name sent for eac
 | `quince` | Quince |
 | `dockers` | Dockers |
 | `kiabi` | Kiabi |
+| `next` | Next |
 
 `buyer=` sends another name instead (e.g. `GU`); the page has the same field (Buyer + Reload) and
 remembers it per customer until the page is closed. Errors: `BAD_REQUEST` (neither customer nor
@@ -350,17 +368,18 @@ INTERNAL_ERROR: the same id is in the server log, next to the traceback.
 |---|---|---|
 | `NO_FILE` | 400 | no `file` part, not a multipart request, text instead of a file, or an empty file name; Uniqlo with only one file |
 | `EMPTY_FILE` | 400 | the file has 0 bytes |
-| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince / dockers / kiabi |
+| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince / dockers / kiabi / next |
 | `STYLE_MISSING` | 400 | Kiabi: no `style` was sent, and the file name does not have the style number either |
 | `BAD_REQUEST` | 400 | the request cannot be read (malformed multipart, more than one file in a field or more than two in all, ...); a `file2` for a one-file customer; a `size_ratio` that cannot be used, or sent for a customer other than Quince; an `account` that is coming or unknown, or sent for a customer other than Dockers; a `style` that cannot be a style number, or sent for a customer other than Kiabi; `/api/epicoms/*`: a body that is not JSON or not as described |
 | `FILE_TOO_LARGE` | 413 | a file larger than `SO_PORTAL_MAX_UPLOAD_MB` (the limit is per file; checked from Content-Length before reading, and while reading) |
 | `NOT_EXCEL` | 415 | the bytes are not a spreadsheet (PDF, image, CSV/text, HTML, Word, ZIP, Excel's `~$` lock file, ...) |
 | `ENCRYPTED_FILE` | 415 | the workbook is protected with a password |
-| `UNSUPPORTED_FORMAT` | 415 | a real .xls / .xlsb / .ods for Dunnes or Walmart (they read .xlsx only); .xlsb / .ods for Uniqlo, Quince, Dockers or Kiabi (.xlsx and .xls) |
-| `CUSTOMER_NOT_DETECTED` | 422 | auto: no customer (or more than one) matches the sheet names |
-| `WRONG_CUSTOMER` | 422 | the chosen customer does not match: the sheet names belong to another customer; or Uniqlo's `file2` belongs to another customer |
+| `UNSUPPORTED_FORMAT` | 415 | a real .xls / .xlsb / .ods for Dunnes or Walmart (they read .xlsx only); .xlsb / .ods for Uniqlo, Quince, Dockers, Kiabi or Next (.xlsx and .xls) |
+| `CUSTOMER_NOT_DETECTED` | 422 | auto: no customer (or more than one) matches the sheet names (Kiabi, Next: the headings) |
+| `WRONG_CUSTOMER` | 422 | the chosen customer does not match: the sheet names (Kiabi, Next: the headings) belong to another customer; or Uniqlo's `file2` belongs to another customer |
 | `INVALID_FILE` | 422 | the workbook is damaged, or the extractor cannot use it (its message says why) |
 | `MASTER_DATA_ERROR` | 503 | the Amazon master data cannot be loaded (a server-side problem) |
+| `BUSY` | 503 | no process to check whether the file is Next's (auto, Quince, Dockers, or a customer whose sheet names are not found), or to read a Next file, was free within 60 s: other uploads are being read; upload it again in a minute |
 | `FILE_LIST_ERROR` | 502 | `/api/file-numbers` only: the CIMS file list service failed (see above) |
 | `VERSION_CONFLICT` | 409 | `/api/epicoms/send`: the order was sent meanwhile (another version) or the test store was cleared; check again |
 | `NOT_SENDABLE` | 422 | `/api/epicoms/send`: the result is not PASS, or has no order lines |
@@ -384,13 +403,31 @@ Sheet names are compared in lower case, with en/em dashes as `-` and single spac
 - **Quince**: a sheet "Detail" (the forecast export).
 - **Dockers**: a sheet "EPIC" (the Liverpool order file; "EPIC (2)" and "EPIC (3)" are old copies and do not count).
 - **Kiabi**: a sheet "Sheet" (as many exports have), but only when no other customer matches and the headings are Kiabi's
-  (Shipment, Colorway, Purchase Plan Size Breakdown Qty, Supplier Confirmed Qty, FCR Negotiated Date): the one case where cells are looked at (not
+  (Shipment, Colorway, Purchase Plan Size Breakdown Qty, Supplier Confirmed Qty, FCR Negotiated Date): with Next, the only cases where cells are looked at (not
   in a file over 5 MB). A Kiabi file whose sheet was renamed is read when Kiabi is chosen.
+- **Next**: its sheet is named after the supplier (e.g. "D05273 NSL Bangladesh"), so no sheet name tells it. When no other
+  customer matches (and Kiabi does not either), or only Quince's "Detail" or Dockers' "EPIC" does, an .xlsx or .xls of at
+  most 5 MB is opened and its headings decide: a heading row with Type, Contract No, Ex-Factory Date and Size, and an
+  Item Number label in the first 80 rows of the same sheet. For auto they win over "Detail" and "EPIC": a Next report
+  with such an extra sheet stays Next's. Quince or Dockers can still be chosen (a Dockers file with a copy of a Next
+  report in it is read as Dockers when Dockers is chosen). A sheet is only read whole when its first 80 rows have the
+  Item Number label, and not when its cells reach too far (a value in A1 and a stray one in XFD1048576 would make
+  python-calamine ask for 550 GB and stop its process). Next's check and Next's reading run in a Python process of
+  their own (`next_so.isolated`, some 0.3 s each): what the file holds, even a file built to get past the measure, can
+  only stop that process. Then the check says "no Next file" (as before Next was added, whatever customer was chosen),
+  and reading it as Next gives INVALID_FILE ("... is not read: the reader stopped while reading it ...", with the hint
+  to delete stray values and save the file again in Excel, as .xlsx; a report over 64 MB: the hint to check for a far
+  too long text or to send the report in parts). The check is left out when its answer cannot
+  change the outcome: when the chosen customer's sheet names are found (a Quince or Dockers file with Quince or Dockers
+  chosen), or when Next is chosen and no customer's sheet names are found; a Next upload then starts one process (the
+  reading), a Quince or Dockers upload none. At most 3 such processes run at the same time, at most 2 of them checks (a
+  check waits in the event loop, holding no worker thread): an upload waits at most 60 s, then BUSY (503). (The sheet names of every upload, and Kiabi's check, are still read in the portal's
+  own process, as before Next was added.) See [next/](../next/), "Big sheets".
 
-The sheet names of Quince ("Detail") and Dockers ("EPIC") are common, so each counts only when Amazon, Dunnes, Walmart and Uniqlo do not match. A workbook with both "Detail" and "EPIC" fits two customers (CUSTOMER_NOT_DETECTED: choose one).
+The sheet names of Quince ("Detail") and Dockers ("EPIC") are common, so each counts only when Amazon, Dunnes, Walmart and Uniqlo do not match. When Next's headings are found too, auto picks Next, and Quince or Dockers can still be chosen. Otherwise a workbook with both "Detail" and "EPIC" fits two customers (CUSTOMER_NOT_DETECTED: choose one).
 
-Auto-detect needs exactly one match. A chosen customer is refused (WRONG_CUSTOMER) only when the
-sheet names match another customer; when they match nobody, the chosen extractor still runs.
+Auto-detect needs exactly one match (or Next's headings next to "Detail" / "EPIC"). A chosen customer is refused (WRONG_CUSTOMER) only when the
+sheet names (Kiabi, Next: the headings) match another customer; when they match nobody, the chosen extractor still runs.
 
 ## Settings (environment variables)
 
@@ -433,7 +470,7 @@ src/so_portal/   app.py (routes, errors, middleware), customers.py (registry, ma
                  epicoms.py (Send to Epicoms: versions, changes, the test store), config.py, cli.py,
                  static/ (the page)
 data/            not in git: epicoms-test/ (the Epicoms test store), epicoms-demo/ (changed copies to try it)
-tests/           pytest; uses the sample files of the seven customer folders (skipped when missing)
+tests/           pytest; uses the sample files of the eight customer folders (skipped when missing)
 ```
 
 ## Tests

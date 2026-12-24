@@ -112,7 +112,7 @@ def test_file_numbers_for_a_customer(files_client, service):
 
 @pytest.mark.parametrize("customer, buyer", [("amazon", "Amazon"), ("dunnes", "Dunnes"), ("walmart", "Walmart"),
                                              ("uniqlo", "Uniqlo"), ("quince", "Quince"), ("dockers", "Dockers"),
-                                             ("kiabi", "Kiabi")])
+                                             ("kiabi", "Kiabi"), ("next", "Next")])
 def test_each_customer_asks_for_its_buyer(files_client, service, customer, buyer):
     response = file_numbers(files_client, customer=customer.upper())
     assert response.status_code == 200, response.text
@@ -189,7 +189,7 @@ def test_customer_or_buyer_needed(files_client, service, params):
 def test_unknown_customer(files_client, service):
     body = error_of(file_numbers(files_client, customer="Tesco"), 400, "INVALID_CUSTOMER")
     assert body["error"]["message"] == ("Unknown customer 'Tesco'. Use one of: amazon, dunnes, walmart, uniqlo, "
-                                        "quince, dockers, kiabi.")
+                                        "quince, dockers, kiabi, next.")
     assert "buyer" in body["error"]["hint"]
     assert not service.requests
 

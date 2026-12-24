@@ -34,6 +34,11 @@ class PortalError(Exception):
                 "customer": self.customer, "file": self.file}
 
 
+def busy(message: str, file: str | None = None) -> PortalError:
+    """BUSY (503): the upload could not be read now, as other uploads are being read (see next_so.isolated)."""
+    return PortalError("BUSY", message, 503, "Other files are being read: upload it again in a minute.", file=file)
+
+
 def is_error(exc: BaseException) -> bool:
     """An ordinary exception, or a Rust panic inside python-calamine (pyo3's PanicException is a
     BaseException). Anything else (Ctrl+C, task cancelled, ...) must be raised again."""

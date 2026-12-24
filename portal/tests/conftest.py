@@ -32,6 +32,7 @@ QUINCE_FILE = ROOT / "quince" / "data" / "input" / "F1-- Forecast Epic 1202.xlsx
 DOCKERS_FILE = ROOT / "dockers" / "liverpool" / "Liverpool Size Breakdown Qty rework for CIMS Update.xlsx"
 KIABI_FKS27 = ROOT / "kiabi" / "FKS27SDBROD@EA1601.xlsx"
 KIABI_FSW26 = ROOT / "kiabi" / "FSW26PBAGGY.xlsx"
+NEXT_FILE = ROOT / "next" / "D05273_NSL Bangladesh_NXTB1373244 1.xlsx"
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]

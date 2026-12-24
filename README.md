@@ -4,14 +4,18 @@ Every customer sends its orders in its own Excel format. **SO Portal** reads tha
 clean sales order lines (style, colour, size, delivery date, quantity) as JSON or Excel, with checks
 against the file's own totals. The lines are then ready to go into the ERP (Epicoms).
 
-Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dockers (Liverpool), Kiabi**.
+Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dockers (Liverpool), Kiabi, Next**.
 
 ## Demo video
 
-[![Watch the SO Portal demo video](promo/shots/03-walmart-result-top.png)](promo/out/SO-Portal-promo-small.mp4)
+<!-- PLAYABLE VIDEO: on github.com, edit this file and drag promo/out/SO-Portal-promo-readme.mp4 onto the empty line below. -->
 
-▶ **Click the picture to watch the demo (1 min 36 s)**: [SO-Portal-promo-small.mp4](promo/out/SO-Portal-promo-small.mp4)
-(smaller file) · [full quality](promo/out/SO-Portal-promo.mp4) · [subtitles (.srt)](promo/out/SO-Portal-promo.srt)
+
+If the player does not show above, click the picture to watch the demo (1 min 37 s):
+
+[![Watch the SO Portal demo video](promo/shots/03-walmart-result-top.png)](promo/out/SO-Portal-promo.mp4)
+
+▶ [Full quality (1080p)](promo/out/SO-Portal-promo.mp4) · [720p, smaller file](promo/out/SO-Portal-promo-readme.mp4) · [subtitles (.srt)](promo/out/SO-Portal-promo.srt)
 
 ---
 
@@ -49,6 +53,7 @@ The files are read in memory and never saved on the server.
 | Quince | Forecast file (no sizes) | you type the size ratio % on the page |
 | Dockers | Liverpool order file (sheet EPIC) | other accounts are coming |
 | Kiabi | Order Commit file of one style | you type the style number on the page (or put it in the file name) |
+| Next | Contract Confirmation Report of one booking | nothing extra to type |
 
 ## Requirements
 
@@ -67,7 +72,7 @@ cd SO-input-epicom-from-excel
 # 2. Create the shared virtual environment (one for the whole project)
 python -m venv .venv
 
-# 3. Install the portal; it installs the seven customer extractors too
+# 3. Install the portal; it installs the eight customer extractors too
 cd portal
 ..\.venv\Scripts\python -m pip install --upgrade pip
 ..\.venv\Scripts\python -m pip install -r requirements.txt
@@ -107,7 +112,7 @@ Without this setting the portal still works, but the File numbers card can't loa
 
 ## Using the portal
 
-1. **Choose the customer** (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi).
+1. **Choose the customer** (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next).
 2. **Drop the Excel file** on the page (or click to choose). For Uniqlo, drop both files.
    - Quince: fill in the **Size ratio %** card and press **Calculate**.
    - Kiabi: type the **Style no.** (if it is not already in the file name).
@@ -148,6 +153,7 @@ cd dunnes
 | Quince | `quince-so` |
 | Dockers | `dockers-so` |
 | Kiabi | `kiabi-so` |
+| Next | `next-so` |
 | Portal | `so-portal` |
 
 ## Settings
@@ -184,7 +190,7 @@ cd dunnes
 
 ```
 SO-input-epicom-from-excel/
-├── portal/     web page + HTTP API over all seven customers (FastAPI)  ← start here
+├── portal/     web page + HTTP API over all eight customers (FastAPI)  ← start here
 ├── amazon/     Amazon extractor        (so_builder)
 ├── dunnes/     Dunnes Stores extractor (dunnes_so)
 ├── walmart/    Walmart extractor       (walmart_so)
@@ -192,6 +198,7 @@ SO-input-epicom-from-excel/
 ├── quince/     Quince extractor        (quince_so)
 ├── dockers/    Dockers extractor       (dockers_so)
 ├── kiabi/      Kiabi extractor         (kiabi_so)
+├── next/       Next extractor          (next_so)
 ├── promo/      the demo video: scenes, voiceover, screenshots, out/ (the MP4 files)
 ├── _archive/   older versions
 └── .venv/      the shared Python environment (not in git)
@@ -204,4 +211,4 @@ and tests (`tests/`).
 
 - [portal/README.md](portal/README.md): every portal feature, the API, error codes and logs
 - Each customer folder's README covers its file format, its checks and its JSON:
-  [amazon](amazon/) · [dunnes](dunnes/) · [walmart](walmart/) · [uniqlo](uniqlo/) · [quince](quince/) · [dockers](dockers/) · [kiabi](kiabi/)
+  [amazon](amazon/) · [dunnes](dunnes/) · [walmart](walmart/) · [uniqlo](uniqlo/) · [quince](quince/) · [dockers](dockers/) · [kiabi](kiabi/) · [next](next/)

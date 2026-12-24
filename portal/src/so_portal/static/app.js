@@ -8,6 +8,8 @@
    Dockers only: its orders come by account; a line under the customers lists them (Liverpool now, the rest are coming).
    Kiabi only: its file is the order of one style, but does not have the style number; the user types it with the upload
    (when the file name has it, the box is filled from there).
+   Next only: each line also has the Type (Online / Retail), the Delivery no. and the Item / Option code; the facts
+   show the booking ref of the report, and "Totals" (its deliveries' Totals added up) when they differ from the units.
    Send to Epicoms: the card "Epicoms" says which version of the order this upload is (an order sent before comes again
    as version 2, 3, ...) and sends it; the tab "Changes" lists what differs from the version sent last.
    Plain JavaScript, no build step, no external requests. Server and file data never go into
@@ -59,6 +61,8 @@
       accountsComing: ["IAC", "RETRO", "ORBICO", "KARMA", "BR", "MODALUX"] },
     { id: "kiabi", name: "Kiabi", file: "Order Commit file (one style per file)", file2: "",
       extensions: [".xlsx", ".xlsm", ".xls"], needsStyle: true },
+    { id: "next", name: "Next", file: "Contract Confirmation Report", file2: "",
+      extensions: [".xlsx", ".xlsm", ".xls"] },
   ];
   // The errors that say that the file chosen is not the right one (the others: it can be read later)
   const WRONG_FILE = new Set(["NOT_EXCEL", "ENCRYPTED_FILE", "UNSUPPORTED_FORMAT", "EMPTY_FILE", "FILE_TOO_LARGE",
@@ -810,7 +814,9 @@
     } else {
       items.push(fact("File", String(report.file || (state.files[0] && state.files[0].name) || "—"), "fact-file"));
     }
+    if (typeof report.booking_ref === "string" && report.booking_ref) items.push(fact("Booking ref", report.booking_ref, "fact-file"));
     const totals = isObject(report.totals) ? report.totals : { lines: view.orders.length, quantity: view.allUnits };
+    const next = report.customer === "next";
     for (const [key, value] of Object.entries(totals)) {
       if (key === "undated_quantity" && !(Number(value) > 0)) continue;
       if (view.asking && key !== "file_quantity") continue;     // Quince before Calculate: no lines yet
@@ -818,7 +824,10 @@
       if (!view.asking && key === "file_quantity" && Number(value) === Number(totals.quantity)) continue;
       // Kiabi: what the supplier confirmed only when the lines do not add up to it
       if (key === "confirmed_quantity" && Number(value) === Number(totals.quantity)) continue;
-      const label = view.daysGap && key === "delivery_dates" ? "In-store dates" : TOTAL_LABELS[key] || humanise(key);
+      // Next: its file_quantity is the Totals of the deliveries added up ("Totals"), only when every delivery has one
+      if (next && key === "file_quantity" && !nextTotalsTell(report)) continue;
+      const label = view.daysGap && key === "delivery_dates" ? "In-store dates"
+        : next && key === "file_quantity" ? "Totals" : TOTAL_LABELS[key] || humanise(key);
       items.push(fact(label, fmtValue(value), "fact-num"));
     }
     if (view.asking) {                                          // …but the styles and colours to give a ratio
@@ -830,11 +839,19 @@
 
   const fact = (label, value, className) => h("div", { className: `fact ${className}` }, h("dt", {}, label), h("dd", {}, value));
 
+  /** Next: the Totals of its deliveries added up say something only when every delivery has a Total (no warning
+      NOT_CHECKED) and they are not 0. */
+  function nextTotalsTell(report) {
+    const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+    return isObject(report.totals) && Number(report.totals.file_quantity) > 0
+      && !warnings.some((w) => isObject(w) && w.code === "NOT_CHECKED");
+  }
+
   /** Quince: where the units and the delivery date come from (the file's last month column, its Export Date). */
   function sourceNote(report) {
     const src = isObject(report.source) ? report.source : null;
     const used = src && isObject(src.quantity_column) ? src.quantity_column : null;
-    if (src && !used && isObject(src.columns)) return columnsNote(src);
+    if (src && !used && isObject(src.columns)) return columnsNote(src, report);
     if (!used || typeof used.header !== "string") return null;
     const others = Array.isArray(src.other_quantity_columns) ? src.other_quantity_columns.filter(isObject) : [];
     const kinds = isObject(src.attributes) ? Object.keys(src.attributes).filter((k) => k !== "(blank)") : [];
@@ -847,9 +864,10 @@
     return h("p", { className: "note" }, `${text}.`);
   }
 
-  /** Dockers and Kiabi: which columns of the sheet the quantity, size and delivery date come from (one column can give
-      two of them: Kiabi's size breakdown), the one they are checked with (Kiabi) and the ones not used (Dockers). */
-  function columnsNote(src) {
+  /** Dockers, Kiabi and Next: which columns of the sheet the quantity, size and delivery date come from (one column can
+      give two of them: Kiabi's size breakdown), the one they are checked with (Kiabi, Next: not when a delivery has no
+      Total) and the ones not used (Dockers). */
+  function columnsNote(src, report) {
     const from = new Map();                     // heading -> what comes from it
     for (const [key, label] of [["quantity", "quantity"], ["size", "size"], ["delivery_date", "delivery date"]]) {
       const header = isObject(src.columns[key]) && typeof src.columns[key].header === "string" ? src.columns[key].header : "";
@@ -861,7 +879,8 @@
     const sheet = typeof src.sheet === "string" && src.sheet ? `Sheet “${src.sheet}”` : "";
     let text = [sheet, parts.join(", ")].filter(Boolean).join(": ");
     const checked = isObject(src.checked_with) ? src.checked_with : {};
-    if (checked.header) text += `. Checked with “${checked.header}” (${plural(Number(checked.quantity) || 0, "unit", "units")})`;
+    const told = !(isObject(report) && report.customer === "next") || nextTotalsTell(report);
+    if (checked.header && told) text += `. Checked with “${checked.header}” (${plural(Number(checked.quantity) || 0, "unit", "units")})`;
     if (unused.length) text += `${text ? ". " : ""}Not used: ${unused.join(", ")}`;
     return text ? h("p", { className: "note" }, `${text}.`) : null;
   }
@@ -973,12 +992,15 @@
     const has = (key) => orders.some((o) => isObject(o) && key in o);
     const cols = [];
     if (has("po")) cols.push({ key: "po", label: "PO" });
+    if (has("type")) cols.push({ key: "type", label: "Type" });
+    if (has("delivery_no")) cols.push({ key: "delivery_no", label: "Delivery no." });
     if (has("order_plan_number")) cols.push({ key: "order_plan_number", label: "Order plan" });
     if (has("source")) cols.push({ key: "source", label: "Source", display: (v) => SOURCE_LABELS[v] || v });
     if (has("shipment")) cols.push({ key: "shipment", label: "Shipment" });
     cols.push({ key: "style", label: "Style" });
     if (has("upc")) cols.push({ key: "upc", label: "UPC" });
     cols.push({ key: "colour", label: "Colour" }, { key: "size", label: "Size" });
+    if (has("item_option")) cols.push({ key: "item_option", label: "Item / Option" });
     if (has("in_store_date")) cols.push({ key: "in_store_date", label: "In-store date" });
     cols.push({ key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
     return cols;

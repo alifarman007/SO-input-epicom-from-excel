@@ -1,5 +1,5 @@
 """What the uploaded bytes are (sniffed from the content, not the name), and whose file it is (from
-the sheet names only, which is fast; Kiabi's sheet has no name of its own, so there its headings decide)."""
+the sheet names, which is fast; Kiabi's and Next's sheets have no name of their own, so there the headings decide)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import zipfile
 from dataclasses import dataclass
 
 import kiabi_so
+import next_so
 from python_calamine import CalamineWorkbook
 
-from .errors import PortalError, is_error
+from .errors import PortalError, busy, is_error
 
 ZIP_MAGIC = b"PK\x03\x04"
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"   # old .xls, and password-protected workbooks
@@ -156,6 +157,13 @@ DOCKERS_SHEET = "epic"
 # Kiabi's export has one sheet, named "Sheet" as in many exports: only its headings tell that it is Kiabi's
 KIABI_SHEET = "sheet"
 KIABI_MAX_BYTES = 5 * 1024 * 1024     # (they are some 30 KB) a bigger workbook is not opened to look for them
+# Next's Contract Confirmation Report: its sheet is named after the supplier ("D05273 NSL Bangladesh"), so the sheet
+# names cannot tell; only its headings (Type / Contract No / Ex-Factory Date / Size) and an 'Item Number' label do.
+# They are looked for when no customer matches, or only by the weak names "Detail" / "EPIC": a Next report with such an
+# extra sheet stays Next's
+NEXT_MAX_BYTES = 5 * 1024 * 1024      # (they are some 30 KB) a bigger workbook is not opened to look for them
+NEXT_FORMATS = ("xlsx", "xls")        # Next's formats: an .xlsb or .ods is not opened to look for them
+WEAK = frozenset({"quince", "dockers"})   # the customers found by a common sheet name only
 
 
 def normalise(name: str) -> str:
@@ -189,20 +197,58 @@ def detect_customer(sheets: list[str]) -> Detection:
     return Detection(candidates[0] if len(candidates) == 1 else None, candidates, list(sheets), note)
 
 
-def inspect_workbook(data: bytes, file_name: str) -> tuple[str, Detection]:
+def inspect_workbook(data: bytes, file_name: str, chosen: str | None = None) -> tuple[str, Detection]:
     """Format check + sheet names + customer detection, in one go (run it in a worker thread). A workbook that no
-    customer's sheet names match and that has a sheet "Sheet" is opened to look for Kiabi's headings (not a big one)."""
+    customer's sheet names match is opened (a small one only) to look for Kiabi's headings (when it has a sheet
+    "Sheet") and for Next's; Next's are also looked for when only Quince's "Detail" or Dockers' "EPIC" matched (common
+    sheet names): then Next wins for auto, and Quince or Dockers can still be chosen (a Dockers file with a copy of a
+    Next report in it stays a Dockers file when Dockers is chosen).
+
+    ``chosen``: the customer chosen for the upload (None: auto). Next's check (a process of its own, some 0.3 s) is
+    left out when its answer cannot change the outcome: the chosen customer's sheet names are found, or Next was chosen
+    and no customer's sheet names are found (choose_customer lets the chosen extractor run either way)."""
+    kind, detection, check = inspect_sheets(data, file_name, chosen)
+    if check and is_next(data, file_name):
+        detection = with_next(detection)
+    return kind, detection
+
+
+def inspect_sheets(data: bytes, file_name: str, chosen: str | None = None) -> tuple[str, Detection, bool]:
+    """inspect_workbook without Next's check: (the format, the detection, whether Next's check is to be made: then
+    is_next(data, file_name) and, when True, with_next(detection)). The portal makes the check in a step of its own, so
+    that waiting for a process to check in holds no worker thread."""
     kind = check_workbook(data, file_name)
     detection = detect_customer(sheet_names(data))
     if (not detection.candidates and KIABI_SHEET in map(normalise, detection.sheets) and len(data) <= KIABI_MAX_BYTES
             and _is_kiabi(data)):
         detection = Detection("kiabi", ["kiabi"], detection.sheets)
-    return kind, detection
+    moot = chosen is not None and (chosen in detection.candidates or (chosen == "next" and not detection.candidates))
+    check = (not moot and set(detection.candidates) <= WEAK and kind in NEXT_FORMATS and len(data) <= NEXT_MAX_BYTES)
+    return kind, detection, check
+
+
+def with_next(detection: Detection) -> Detection:
+    """The detection when Next's headings are found: Next for auto, and the weak candidates can still be chosen."""
+    return Detection("next", ["next", *detection.candidates], detection.sheets)
 
 
 def _is_kiabi(data: bytes) -> bool:
     try:
         return kiabi_so.is_order_file(data)
+    except BaseException as exc:         # (a Rust panic inside calamine is not an Exception)
+        if not is_error(exc):
+            raise
+        return False
+
+
+def is_next(data: bytes, file_name: str = "upload.xlsx") -> bool:
+    """Next's check reads the cells of every sheet, so it runs in a process of its own (next_so.isolated): what the
+    file holds cannot stop the portal; a file it cannot read is no Next report, as before Next was added. BUSY when no
+    such process could be started in time (other uploads are being read)."""
+    try:
+        return next_so.isolated.is_order_file(data, name=file_name)
+    except next_so.isolated.Busy as exc:
+        raise busy(str(exc), file_name) from exc
     except BaseException as exc:         # (a Rust panic inside calamine is not an Exception)
         if not is_error(exc):
             raise

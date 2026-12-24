@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Mapping
 
 import anyio
+import next_so
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
@@ -35,8 +36,8 @@ from ._version import __version__
 from .config import MB, Settings
 from .customers import (CUSTOMERS, Registry, check_format, check_second_file, choose_customer, missing_second_file,
                         one_file_only, parse_account, parse_customer, parse_size_ratio, parse_style)
-from .detect import inspect_workbook
-from .errors import PortalError, internal_error, is_error
+from .detect import inspect_sheets, is_next, with_next
+from .errors import PortalError, busy, internal_error, is_error
 from .file_numbers import choose_buyer, fetch_file_numbers
 
 log = logging.getLogger("so_portal")
@@ -56,7 +57,7 @@ _ENVELOPE = 'Error envelope: {"status": "ERROR", "error": {"code", "message", "h
 _ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, STYLE_MISSING, BAD_REQUEST", 413: "FILE_TOO_LARGE",
                 415: "NOT_EXCEL, ENCRYPTED_FILE, UNSUPPORTED_FORMAT",
                 422: "CUSTOMER_NOT_DETECTED, WRONG_CUSTOMER, INVALID_FILE", 500: "INTERNAL_ERROR",
-                503: "MASTER_DATA_ERROR"}
+                503: "MASTER_DATA_ERROR, BUSY"}
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {status: {"description": f"{codes}. {_ENVELOPE}"}
                                                     for status, codes in _ERROR_CODES.items()}
 EPICOMS_MAX_BODY = 64 * MB   # the page's JSON of a big file (Amazon, 10,000 lines) is a few MB
@@ -150,6 +151,30 @@ class JobLimit:
             self._semaphore = anyio.Semaphore(self.size)
         async with self._semaphore:
             return await run_in_threadpool(func, *args)
+
+
+class CheckLimit:
+    """At most ``size`` of Next's checks at the same time (each starts a process: see next_so.isolated). The others wait
+    in the event loop, holding no worker thread, at most ``wait`` seconds; then BUSY. (Smaller than next_so.isolated's
+    MAX_CHILDREN, so that a process is left for reading a Next file.)"""
+
+    def __init__(self, size: int, wait: float) -> None:
+        self.size, self.wait = size, wait
+        self._semaphore: anyio.Semaphore | None = None
+
+    @asynccontextmanager
+    async def slot(self, file_name: str) -> AsyncIterator[None]:
+        if self._semaphore is None:   # made on first use, inside the event loop
+            self._semaphore = anyio.Semaphore(self.size)
+        try:
+            with anyio.fail_after(self.wait):
+                await self._semaphore.acquire()
+        except TimeoutError:
+            raise busy(f"'{file_name}' is not read now: other files are being read.", file_name) from None
+        try:
+            yield
+        finally:
+            self._semaphore.release()
 
 
 class PortalMiddleware:
@@ -282,6 +307,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     registry = Registry(settings.amazon_master)
     jobs = JobLimit(settings.max_jobs)
+    checks = CheckLimit(max(1, next_so.isolated.MAX_CHILDREN - 1), next_so.isolated.WAIT_SECONDS)
     store = epicoms.TestStore(settings.epicoms_store)
     upload_mb = int(settings.max_upload_mb) if float(settings.max_upload_mb).is_integer() else settings.max_upload_mb
 
@@ -295,7 +321,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="SO Portal", version=__version__, lifespan=lifespan,
                   description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince, Dockers, "
-                              "Kiabi; Uniqlo sends two files) and get the order lines as JSON. Quince files have no "
+                              "Kiabi, Next; Uniqlo sends two files) and get the order lines as JSON. Quince files have no "
                               "sizes: send the size ratio (% per size) in `size_ratio`. Kiabi files have no style "
                               "number: send it in `style`. Import into the ERP only when `status` is `PASS`.")
     app.state.settings = settings
@@ -344,14 +370,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def customers() -> JSONResponse:
         return JSONResponse({"max_upload_mb": upload_mb, "customers": [c.info() for c in CUSTOMERS.values()]})
 
-    async def read_checked(upload: UploadFile, name: str, known: dict[str, Any]) -> tuple[bytes, str, Any]:
-        """The bytes of one uploaded file, its sniffed format and the customer detection from its sheets."""
+    async def read_checked(upload: UploadFile, name: str, known: dict[str, Any],
+                           chosen: str | None = None) -> tuple[bytes, str, Any]:
+        """The bytes of one uploaded file, its sniffed format and the customer detection from its sheets (``chosen``:
+        the chosen customer, None for auto: see inspect_workbook)."""
         data = await read_upload(upload, settings, name)                  # FILE_TOO_LARGE
         known["bytes"] = (known["bytes"] or 0) + len(data)
         if not data:
             raise empty_file(name)                                        # EMPTY_FILE
         # NOT_EXCEL, ENCRYPTED_FILE (sniffed bytes), INVALID_FILE (cannot be opened)
-        kind, detection = await run_in_threadpool(inspect_workbook, data, name)
+        kind, detection, check = await run_in_threadpool(inspect_sheets, data, name, chosen)
+        if check:                                                         # Next's check: BUSY
+            async with checks.slot(name):
+                if await run_in_threadpool(is_next, data, name):
+                    detection = with_next(detection)
         return data, kind, detection
 
     async def run_extraction(form: Any, file: UploadFile | None, file2: UploadFile | None,
@@ -369,7 +401,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if file is None or not (file.filename or "").strip():
             raise no_file()                                               # NO_FILE
         known["file"] = name = clean_file_name(file.filename)
-        data, kind, detection = await read_checked(file, name, known)
+        data, kind, detection = await read_checked(file, name, known, chosen)
         target, detected = choose_customer(detection, chosen)             # CUSTOMER_NOT_DETECTED, WRONG_CUSTOMER
         known["customer"] = target.id
         check_format(target, kind, name)                                  # UNSUPPORTED_FORMAT
@@ -386,7 +418,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not second:
                 raise missing_second_file(target, name)                   # NO_FILE
             known["file"] = name2 = clean_file_name(file2.filename)
-            data2, kind2, detection2 = await read_checked(file2, name2, known)
+            data2, kind2, detection2 = await read_checked(file2, name2, known, target.id)
             check_second_file(target, detection2, name2)                  # WRONG_CUSTOMER
             check_format(target, kind2, name2)                            # UNSUPPORTED_FORMAT
             known["file"] = f"{name} + {name2}"
@@ -404,7 +436,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                           "Material Order List Report and the Finished Goods "
                                                           "Order List; either may be 'file'"),
         customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo, quince, "
-                                                      "dockers or kiabi"),
+                                                      "dockers, kiabi or next"),
         size_ratio: str | None = Form(None, description='Quince only (its file has no sizes): the size ratio as JSON, '
                                                         '{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}} '
                                                         '(percent per size, adding up to 100; "*" = every style, or '
@@ -447,9 +479,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/file-numbers", summary="The buyer's active file numbers (to assign the order lines to)",
              responses=FILE_LIST_RESPONSES)
     async def file_numbers(
-        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince, dockers or kiabi: "
+        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince, dockers, kiabi or next: "
                                                        "asks for that customer's buyer (Amazon, Dunnes, Walmart, "
-                                                       "Uniqlo, Quince, Dockers, Kiabi)"),
+                                                       "Uniqlo, Quince, Dockers, Kiabi, Next)"),
         buyer: str | None = Query(None, description="Optional: the buyer name to ask for instead, e.g. GU"),
     ) -> JSONResponse:
         """200: `{"customer", "buyer", "count", "file_numbers": ["EPVN-01867", ...]}`, read from the CIMS

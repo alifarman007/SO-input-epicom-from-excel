@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "next-so"
+dynamic = ["version"]
+description = "Order lines (PO / type / delivery / style / colour / size / item option / ex-factory date / quantity) from a Next Contract Confirmation Report, as JSON"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-calamine>=0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[project.scripts]
+next-so = "next_so.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "next_so._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
