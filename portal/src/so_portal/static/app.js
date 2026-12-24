@@ -194,13 +194,35 @@
     return [...new Set(list)];
   }
 
+  /* The customers by division, in the order shown. A customer not named here (a new one from the server) goes into
+     Div 2, before Uniqlo, which is always Div 2's last. */
+  const DIVISIONS = [
+    { name: "Div 1", tone: "d1", ids: ["walmart"] },
+    { name: "Div 2", tone: "d2", ids: ["amazon", "quince", "dockers", "uniqlo"], rest: true, last: "uniqlo" },
+    { name: "Div 3", tone: "d3", ids: ["dunnes", "kiabi", "next"] },
+  ];
+
   function renderCustomers() {
     const current = selectedCustomer();
     const options = state.customers;
     const selected = options.some((c) => c.id === current) ? current : "";
-    els.customerOptions.replaceChildren(...options.map((c) => h("label", { className: "seg-option" },
-      h("input", { type: "radio", name: "customer", value: c.id, checked: c.id === selected }),
-      h("span", { text: c.name }))));
+    const named = new Set(DIVISIONS.flatMap((d) => d.ids));
+    const groups = DIVISIONS.map((d) => {
+      let list = d.ids.map((id) => options.find((c) => c.id === id)).filter(Boolean);
+      if (d.rest) {
+        const others = options.filter((c) => !named.has(c.id));
+        const k = list.findIndex((c) => c.id === d.last);
+        list = k < 0 ? [...list, ...others] : [...list.slice(0, k), ...others, ...list.slice(k)];
+      }
+      return list.length ? h("div", { className: `div-group ${d.tone}`, role: "group", "aria-label": d.name },
+        h("div", { className: "div-head" }, h("span", { className: "div-tag", text: d.name })),
+        h("div", { className: "cust-list" }, list.map((c) => h("label", { className: "cust" },
+          h("input", { type: "radio", name: "customer", value: c.id, checked: c.id === selected }),
+          h("span", { className: "cust-face" },
+            h("span", { className: "cust-mono", "aria-hidden": "true", text: c.name.charAt(0).toUpperCase() }),
+            h("span", { className: "cust-name", text: c.name })))))) : null;
+    }).filter(Boolean);
+    els.customerOptions.replaceChildren(...groups);
     updateCustomerInfo();
   }
 
