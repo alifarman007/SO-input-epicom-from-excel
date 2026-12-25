@@ -24,9 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="so-portal",
         description="SO Portal: a web page + HTTP API that turns a customer order Excel file (Amazon, Dunnes "
-                    "Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next) into order lines JSON, each line with a file number "
-                    "chosen on the page. Settings: SO_PORTAL_MAX_UPLOAD_MB, SO_PORTAL_AMAZON_MASTER, "
-                    "SO_PORTAL_MAX_JOBS, SO_PORTAL_FILE_API_URL, SO_PORTAL_FILE_API_AUTH, SO_PORTAL_EPICOMS_STORE.",
+                    "Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next, Academy, Kontoor) into order lines JSON, each "
+                    "line with a file number chosen on the page. Settings: SO_PORTAL_MAX_UPLOAD_MB, "
+                    "SO_PORTAL_AMAZON_MASTER, SO_PORTAL_MAX_JOBS, SO_PORTAL_FILE_API_URL, SO_PORTAL_FILE_API_AUTH, "
+                    "SO_PORTAL_EPICOMS_STORE, SO_PORTAL_KONTOOR_EXCEPTIONS.",
     )
     parser.add_argument("--host", default="127.0.0.1",
                         help="address to listen on (default 127.0.0.1 = this computer only; 0.0.0.0 = the network)")

@@ -1,5 +1,5 @@
 """The web app: the page (GET / and /static/*), GET /api/health, GET /api/customers, POST /api/extract,
-GET /api/file-numbers, POST /api/epicoms/check and POST /api/epicoms/send.
+GET /api/file-numbers, POST /api/epicoms/check, POST /api/epicoms/send and /api/kontoor/exceptions (GET, POST).
 
 Every non-200 response is the error envelope (see PortalError.envelope). Uploads are read into
 memory, checked, handed to the customer's extractor in a worker thread, and never saved.
@@ -35,10 +35,11 @@ from . import epicoms
 from ._version import __version__
 from .config import MB, Settings
 from .customers import (CUSTOMERS, Registry, check_format, check_second_file, choose_customer, missing_second_file,
-                        one_file_only, parse_account, parse_customer, parse_size_ratio, parse_style)
+                        one_file_only, parse_account, parse_customer, parse_size_ratio, parse_style, parse_tab)
 from .detect import inspect_sheets, is_next, with_next
 from .errors import PortalError, busy, internal_error, is_error
 from .file_numbers import choose_buyer, fetch_file_numbers
+from .kontoor import EXCEPTIONS_HINT, KontoorOrders
 
 log = logging.getLogger("so_portal")
 
@@ -46,7 +47,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")  # the page's IBM Plex fonts (Windows may not know .woff2)
 EXTRACT_PATH = "/api/extract"
 MAX_FILES = 2              # 'file', and 'file2' for a customer that sends two files (Uniqlo); the limit is per file
-MULTIPART_OVERHEAD = MB    # room for the multipart headers and the 'customer', 'size_ratio', 'account' and 'style' fields
+MULTIPART_OVERHEAD = MB    # room for the multipart headers and the text fields ('customer', 'size_ratio', 'account', ...)
 LOG_KEY = "so_portal.log"  # scope key: what the request's log line says (see PortalMiddleware)
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
@@ -54,10 +55,11 @@ CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src '
 UPLOAD_HINT = ("Send the Excel file as multipart/form-data in the field 'file', e.g. "
                "curl -F \"file=@order.xlsx\" http://127.0.0.1:8000/api/extract")
 _ENVELOPE = 'Error envelope: {"status": "ERROR", "error": {"code", "message", "hint", "id"}, "customer", "file"}'
-_ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, STYLE_MISSING, BAD_REQUEST", 413: "FILE_TOO_LARGE",
+_ERROR_CODES = {400: "NO_FILE, EMPTY_FILE, INVALID_CUSTOMER, STYLE_MISSING, TAB_MISSING (then also \"tabs\": the month tabs "
+                     "to choose from), BAD_REQUEST", 413: "FILE_TOO_LARGE",
                 415: "NOT_EXCEL, ENCRYPTED_FILE, UNSUPPORTED_FORMAT",
                 422: "CUSTOMER_NOT_DETECTED, WRONG_CUSTOMER, INVALID_FILE", 500: "INTERNAL_ERROR",
-                503: "MASTER_DATA_ERROR, BUSY"}
+                503: "MASTER_DATA_ERROR, BUSY, EPICOMS_ERROR and EXCEPTIONS_ERROR (Kontoor)"}
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {status: {"description": f"{codes}. {_ENVELOPE}"}
                                                     for status, codes in _ERROR_CODES.items()}
 EPICOMS_MAX_BODY = 64 * MB   # the page's JSON of a big file (Amazon, 10,000 lines) is a few MB
@@ -76,6 +78,11 @@ _SEND_BODY = {"required": True, "content": {"application/json": {"schema": {"typ
     "so_id": None, "version": 1, "report": {"customer": "dunnes", "status": "PASS", "file": "order.xlsx", "orders": [
         {"po": "87804", "style": "2517200", "colour": "DENIM", "size": "8", "delivery_date": None, "quantity": 274,
          "file_no": "EPVN-01867"}]}}}}}}
+EXCEPTIONS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"description": f"BAD_REQUEST. {_ENVELOPE}"},
+    503: {"description": f"EXCEPTIONS_ERROR: the list cannot be read or written. {_ENVELOPE}"}}
+_EXCEPTIONS_BODY = {"required": True, "content": {"application/json": {"schema": {"type": "object", "example": {
+    "styles": ["201WAAL", "203WAAL", "75098AA"]}}}}}
 FILE_LIST_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"description": f"BAD_REQUEST, INVALID_CUSTOMER. {_ENVELOPE}"},
     502: {"description": f"FILE_LIST_ERROR: the CIMS file list service failed (not reachable, no answer in time, "
@@ -232,9 +239,10 @@ def _finite(text: str) -> float:
     return value
 
 
-async def read_json(request: Request, limit: int | None = None) -> Any:
+async def read_json(request: Request, limit: int | None = None, hint: str = epicoms.BODY_HINT) -> Any:
     """The request's JSON body: REQUEST_TOO_LARGE above ``limit`` bytes (default EPICOMS_MAX_BODY; from
-    Content-Length, and while reading), BAD_REQUEST when it is not JSON (NaN and Infinity are not JSON either)."""
+    Content-Length, and while reading), BAD_REQUEST when it is not JSON (NaN and Infinity are not JSON either).
+    ``hint``: what to send instead."""
     limit = EPICOMS_MAX_BODY if limit is None else limit
 
     def too_big() -> PortalError:
@@ -253,7 +261,7 @@ async def read_json(request: Request, limit: int | None = None) -> Any:
     try:
         return json.loads(b"".join(chunks).decode("utf-8-sig"), parse_constant=_not_json, parse_float=_finite)
     except (UnicodeDecodeError, ValueError, RecursionError):
-        raise PortalError("BAD_REQUEST", "The request body is not JSON.", 400, epicoms.BODY_HINT) from None
+        raise PortalError("BAD_REQUEST", "The request body is not JSON.", 400, hint) from None
 
 
 def _content_length(scope: Scope) -> int | None:
@@ -305,10 +313,11 @@ def _problem(problem: Mapping[str, Any]) -> str:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """The portal app; ``settings`` default: Settings.from_env() (the SO_PORTAL_* environment variables)."""
     settings = settings or Settings.from_env()
-    registry = Registry(settings.amazon_master)
+    store = epicoms.TestStore(settings.epicoms_store)
+    kontoor = KontoorOrders(store, settings.kontoor_exceptions)
+    registry = Registry(settings.amazon_master, kontoor)
     jobs = JobLimit(settings.max_jobs)
     checks = CheckLimit(max(1, next_so.isolated.MAX_CHILDREN - 1), next_so.isolated.WAIT_SECONDS)
-    store = epicoms.TestStore(settings.epicoms_store)
     upload_mb = int(settings.max_upload_mb) if float(settings.max_upload_mb).is_integer() else settings.max_upload_mb
 
     @asynccontextmanager
@@ -321,9 +330,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="SO Portal", version=__version__, lifespan=lifespan,
                   description="Upload a customer order Excel file (Amazon, Dunnes Stores, Walmart, Quince, Dockers, "
-                              "Kiabi, Next; Uniqlo sends two files) and get the order lines as JSON. Quince files have no "
-                              "sizes: send the size ratio (% per size) in `size_ratio`. Kiabi files have no style "
-                              "number: send it in `style`. Import into the ERP only when `status` is `PASS`.")
+                              "Kiabi, Next, Academy, Kontoor; Uniqlo sends two files) and get the order lines as JSON. "
+                              "Quince files have no sizes: send the size ratio (% per size) in `size_ratio`. Kiabi files "
+                              "have no style number: send it in `style`. Kontoor's order comes in two steps: the master "
+                              "file first (its month in `tab`), every `size` null; then the PO files, which fill in the "
+                              "sizes of the version sent last. Import into the ERP only when `status` is `PASS`.")
     app.state.settings = settings
     app.state.registry = registry
     app.state.epicoms = store
@@ -388,7 +399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def run_extraction(form: Any, file: UploadFile | None, file2: UploadFile | None,
                              customer_value: str | None, ratio_value: str | None,
-                             account_value: str | None, style_value: str | None,
+                             account_value: str | None, style_value: str | None, tab_value: str | None,
                              known: dict[str, Any]) -> dict[str, Any]:
         """The steps of POST /api/extract, in order. ``known`` collects customer / file / bytes."""
         for field in ("file", "file2"):                                    # BAD_REQUEST
@@ -408,12 +419,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ratio = parse_size_ratio(target, ratio_value)                     # BAD_REQUEST (Quince only)
         account = parse_account(target, account_value)                    # BAD_REQUEST (Dockers only)
         style = parse_style(target, style_value)                          # BAD_REQUEST (Kiabi only)
+        tab = parse_tab(target, tab_value)                                # BAD_REQUEST (Kontoor only)
         second = file2 is not None and bool((file2.filename or "").strip())
         if target.file2 is None:
             if second:
                 raise one_file_only(target, clean_file_name(file2.filename))   # BAD_REQUEST
-            # INVALID_FILE, MASTER_DATA_ERROR, STYLE_MISSING (Kiabi)
-            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio, account, style)
+            # INVALID_FILE, MASTER_DATA_ERROR, STYLE_MISSING (Kiabi), TAB_MISSING and EPICOMS_ERROR (Kontoor)
+            report = await jobs.run(registry.run, target.id, data, name, None, None, ratio, account, style, tab)
         else:
             if not second:
                 raise missing_second_file(target, name)                   # NO_FILE
@@ -430,13 +442,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
               form_limits={"max_files": MAX_FILES})
     async def extract(
         request: Request,
-        file: UploadFile | None = File(None, description="The order workbook (.xlsx, .xlsm; Amazon also "
-                                                         ".xlsb, .xls, .ods). Uniqlo: one of its two files"),
+        file: UploadFile | None = File(None, description="The order workbook (.xlsx, .xlsm; .xls too, except "
+                                                         "Dunnes and Walmart; Amazon also .xlsb, .ods). "
+                                                         "Uniqlo: one of its two files"),
         file2: UploadFile | None = File(None, description="Uniqlo only: its other file. Uniqlo sends the Raw "
                                                           "Material Order List Report and the Finished Goods "
                                                           "Order List; either may be 'file'"),
         customer: str | None = Form(None, description="auto (default), amazon, dunnes, walmart, uniqlo, quince, "
-                                                      "dockers, kiabi or next"),
+                                                      "dockers, kiabi, next, academy or kontoor"),
         size_ratio: str | None = Form(None, description='Quince only (its file has no sizes): the size ratio as JSON, '
                                                         '{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}} '
                                                         '(percent per size, adding up to 100; "*" = every style, or '
@@ -447,6 +460,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                    "number): the style number, e.g. FKS27SDBROD; what comes after an @ "
                                                    "is left out. Not needed when the file name has it "
                                                    "(FKS27SDBROD@EA1601.xlsx)"),
+        tab: str | None = Form(None, description="Kontoor only: the month tab of its master file, e.g. Oct Buy. Without it a "
+                                                 "master file with several tabs gives TAB_MISSING, with the tabs to choose "
+                                                 "from. Not used for its PO files"),
         customer_query: str | None = Query(None, alias="customer",
                                            description="The same as a query parameter; the form field wins"),
     ) -> JSONResponse:
@@ -456,7 +472,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             form = await request.form()   # already read for the parameters above: only counts the parts
             body = await run_extraction(form, file, file2, customer if customer is not None else customer_query,
-                                        size_ratio, account, style, known)
+                                        size_ratio, account, style, tab, known)
             response = JSONResponse(body)
         except BaseException as exc:
             if not is_error(exc):
@@ -479,9 +495,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/file-numbers", summary="The buyer's active file numbers (to assign the order lines to)",
              responses=FILE_LIST_RESPONSES)
     async def file_numbers(
-        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince, dockers, kiabi or next: "
-                                                       "asks for that customer's buyer (Amazon, Dunnes, Walmart, "
-                                                       "Uniqlo, Quince, Dockers, Kiabi, Next)"),
+        customer: str | None = Query(None, description="amazon, dunnes, walmart, uniqlo, quince, dockers, kiabi, next, "
+                                                       "academy or kontoor: asks for that customer's buyer (Amazon, Dunnes, "
+                                                       "Walmart, Uniqlo, Quince, Dockers, Kiabi, Next, Academy, Kontoor)"),
         buyer: str | None = Query(None, description="Optional: the buyer name to ask for instead, e.g. GU"),
     ) -> JSONResponse:
         """200: `{"customer", "buyer", "count", "file_numbers": ["EPVN-01867", ...]}`, read from the CIMS
@@ -507,7 +523,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sent last, or null), "summary", "changes" (quantity changed / line added / line removed), "carry" (per line: the
         file number it had then)}`. The same order = the same customer and at least one of the same styles and orders
         (a style with its PO or order plan number). Until the Epicoms APIs are given, "sent" means kept in the test store
-        on this server (`SO_PORTAL_EPICOMS_STORE`)."""
+        on this server (`SO_PORTAL_EPICOMS_STORE`).
+
+        Kontoor: send also `based_on`, `tab` and `title` as `/api/extract` gave them. The order is the one the file was read
+        on top of; 409 VERSION_CONFLICT when another version of it was sent since (read the file again). Two more kinds of
+        `changes`, one entry per style and CRD: `sized` (its sizes were filled in) and `coloured` (another colour)."""
         started = time.perf_counter()
         body = await read_json(request)                                    # REQUEST_TOO_LARGE, BAD_REQUEST
         answer = await run_in_threadpool(epicoms.check, store, body)       # BAD_REQUEST, INVALID_CUSTOMER, EPICOMS_ERROR
@@ -535,6 +555,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("epicoms-send customer=%s so=%s version=%s lines=%s units=%s result=SENT time=%.2fs", answer["customer"],
                  answer["so_id"], answer["version"], answer["lines"], answer["quantity"], time.perf_counter() - started)
         return JSONResponse(answer)
+
+    @app.get("/api/kontoor/exceptions", summary="Kontoor: the styles whose colour is typed by hand",
+             responses={503: EXCEPTIONS_RESPONSES[503]})
+    async def kontoor_exceptions() -> JSONResponse:
+        """200: `{"styles": [...], "expected": 18 (how many there are in all), "default": [the 13 known ones]}`. The colour of
+        every other style is its style number."""
+        return JSONResponse(await run_in_threadpool(kontoor.answer))
+
+    @app.post("/api/kontoor/exceptions", summary="Kontoor: keep this list of exception styles",
+              responses=EXCEPTIONS_RESPONSES, openapi_extra={"requestBody": _EXCEPTIONS_BODY})
+    async def save_kontoor_exceptions(request: Request) -> JSONResponse:
+        """Body: `{"styles": [the whole list]}`. 200: the same answer as GET. It counts for every file read from then on."""
+        body = await read_json(request, MB, EXCEPTIONS_HINT)
+        return JSONResponse(await run_in_threadpool(kontoor.save, body))
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
     return app

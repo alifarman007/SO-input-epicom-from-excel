@@ -33,6 +33,11 @@ DOCKERS_FILE = ROOT / "dockers" / "liverpool" / "Liverpool Size Breakdown Qty re
 KIABI_FKS27 = ROOT / "kiabi" / "FKS27SDBROD@EA1601.xlsx"
 KIABI_FSW26 = ROOT / "kiabi" / "FSW26PBAGGY.xlsx"
 NEXT_FILE = ROOT / "next" / "D05273_NSL Bangladesh_NXTB1373244 1.xlsx"
+ACADEMY_FILE = ROOT / "academy" / ("EPIC GARMENTS DWC LLC_MAG W_F27_12-22-27 (to central team 12-23-26) "
+                                   "1_Stage1-Initial.xlsx")
+KONTOOR_MASTER = ROOT / "kontoor" / "(Epic) Carryover master file fm SU27.xlsx"
+KONTOOR_2507 = ROOT / "kontoor" / "PODetail_12-03-053331 - 2507.xls"         # real BIFF .xls files
+KONTOOR_2506 = ROOT / "kontoor" / "PODetail_11-22-070250 - 2506.xls"
 
 COMMIT_SHEET = "Vendor Central Excel Output"
 COMMIT_HEADER = ["C-ASIN", "Model number", "Requested Quantity", "Ex-Factory Date"]
@@ -143,6 +148,55 @@ def kiabi_order(sheet: str = "Sheet") -> bytes:
         ["005", DAY, "GREY", "GREY", 3, 3, "36:2; 34:1", 6],
         ["", "", "BLUE", "BLUE", 3, 3, "34:3"],
         ["006", datetime(2027, 2, 9), "GREY", "GREY", 4, 4, "34:4", 4]]})
+
+
+ACADEMY_SHEET = "Complex Pack Item Details"
+ACADEMY_HEADER = ["PURCHASE ORDER", "LOCATION", "NOT BEFORE", "DIFF 1", "DIFF 2", "SUPP DIFF 1", "VPN",
+                  "VPN (Component)", "PACK INDICATOR", "PACK ITEM", "PACK QTY BREAKOUT", "ITEM", "Pack Order Packs",
+                  "UOP QTY", "Total Item Eaches"]
+ACADEMY_ROWS = [["PO1", 711, DAY, "RED", "SMALL", "WINE PLAID", "ST100REDP001", "ST100", "PACK ITEM", "P1", 2, "I1", 40,
+                 40, 80],
+                ["PO1", 711, DAY, "RED", "XSMALL", "WINE PLAID", "ST100", "ST100", "NON PACK ITEM", "", "", "I2", "", 12,
+                 12],
+                ["PO1", 711, DAY, "RED", "SMALL", "WINE PLAID", "ST100", "ST100", "NON PACK ITEM", "", "", "I1", "", 24,
+                 24],
+                ["PO2", 711, DAY, "BLU", "SMALL", "NAVY", "ST200", "ST200", "NON PACK ITEM", "", "", "I3", "", 6, 6]]
+
+
+def academy_order(rows: list[list[Any]] | None = None, header: list[str] | None = None,
+                  more: dict[str, list[list[Any]]] | None = None) -> bytes:
+    """A small Academy Order Commit file (its order sheet, and the sheet "Pivot", which is not read): PO1 has 80 units of
+    SMALL in packs + 24 on their own and 12 of XSMALL, PO2 has 6: 3 lines, 122 units. ``more``: extra sheets."""
+    return workbook({"Pivot": [["Row Labels", "Sum of Total Item Eaches"], ["ST100", 999999]],
+                     ACADEMY_SHEET: [header or ACADEMY_HEADER, *(ACADEMY_ROWS if rows is None else rows)],
+                     **(more or {})})
+
+
+KONTOOR_HEADER = ["Buy Date", "Style", "Requested In DC Date", "Buy Request Qty ", "Comments", "Target CRD", "Program"]
+
+
+def kontoor_master(**months: dict[str, Any]) -> bytes:
+    """A small Kontoor master file: a tab per month, Oct={"10201WAAL": 100} (CRD DAY) or {"10A1": (100, another CRD)}."""
+    sheets = {}
+    for month, styles in months.items():
+        rows = [["", style, "", quantity, "", crd, "Core"] for style, (quantity, crd) in (
+            (style, value if isinstance(value, tuple) else (value, DAY)) for style, value in styles.items())]
+        sheets[f"{month} Buy"] = [[f"Carryover Buy - {month} (Season: Sum 27)"], KONTOOR_HEADER, *rows,
+                                  ["", "", "", sum(row[3] for row in rows)]]
+    return workbook(sheets)
+
+
+def kontoor_pos(*pos: tuple[str, str, dict[str, int]], crd: str = "01/05/2027") -> bytes:
+    """A small Kontoor PO file: a tab per PO, ("4501", "201WAAL", {"S": 60, "M": 50}), and the sheet "Summary"."""
+    sheets = {}
+    for number, (po, style, sizes) in enumerate(pos, 1):
+        rows = [["", f"PO : {po}   Factory : 1000 - Pearl"], ["", "CRD Date", f" : {crd}"], ["", f"Style : {style}"],
+                ["", "Size", "Dimension", "Original Quantity", "Current Quantity", "Del. Date Exception"],
+                ["", "Color : A1367"], *(["", size, None, "1", f"{quantity:,}", crd] for size, quantity in sizes.items()),
+                ["", "Total for Color : A1367", "", "", f"{sum(sizes.values()):,}"],
+                ["", f"Total for PO : {po}", "", "", f"{sum(sizes.values()):,}"]]
+        sheets[f"Sheet{number}"] = rows
+    return workbook({**sheets, "Summary": [["PO", "Current Quantity"], ["4501", 9999]]})
 
 
 def upload2(client: TestClient, first: tuple[str, bytes | Path], second: tuple[str, bytes | Path] | None,

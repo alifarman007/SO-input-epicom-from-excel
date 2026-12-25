@@ -1,4 +1,4 @@
-# so_portal: web page + API over the eight extractors
+# so_portal: web page + API over the ten extractors
 
 A light local web portal and HTTP API. Upload a customer order Excel file and get the order lines
 (style, colour, size, delivery date, quantity) as JSON, ready to be put into the ERP:
@@ -13,9 +13,11 @@ A light local web portal and HTTP API. Upload a customer order Excel file and ge
 | `dockers` | Liverpool Order Commit file (sheet 'EPIC'), account `liverpool` (field `account`); .xlsx .xlsm .xls | [dockers/](../dockers/) `dockers_so` |
 | `kiabi` | Order Commit file of one style, **no style number**: + the style no. (field `style`, or in the file name); .xlsx .xlsm .xls | [kiabi/](../kiabi/) `kiabi_so` |
 | `next` | Contract Confirmation Report of one booking (sheet named after the supplier); .xlsx .xlsm .xls | [next/](../next/) `next_so` |
+| `academy` | Order Commit file (sheet 'Complex Pack Item Details'); .xlsx .xlsm .xls | [academy/](../academy/) `academy_so` |
+| `kontoor` | **in two steps**: the master file (a tab per month, field `tab`; no sizes), later the PO files with the sizes; .xlsx .xlsm .xls | [kontoor/](../kontoor/) `kontoor_so` |
 
 On the page the user chooses the customer (there is no Auto-detect button); the API can still recognise
-it from the sheet names (Kiabi and Next: from the headings; `customer=auto`). For Uniqlo the page takes both files, dropped together or one
+it from the sheet names (Kiabi, Next and Kontoor: from the headings; `customer=auto`). For Uniqlo the page takes both files, dropped together or one
 after the other, and asks for the second one until it has it. The page shows the result and the JSON;
 the API returns the same JSON. **Files are processed in memory and never saved**: nothing is kept
 after the answer is sent. (While an upload over 1 MB is being received, the web framework buffers it
@@ -35,8 +37,8 @@ Assignments live only in the page: the page asks before a new file, another cust
 closing the page would lose file numbers that were not copied or downloaded as JSON (Download Excel does not
 count).
 
-**Column filters.** Every column of the order lines (PO / Type / Delivery no. / Order plan / Source / Shipment, Style, UPC,
-Colour, Size, Item / Option, dates, Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
+**Column filters.** Every column of the order lines (PO / Type / Delivery no. / Order plan / Source / Shipment, Style, Master style,
+UPC, Colour, Size, Size group, Item / Option, dates, Quantity, File no) has a filter button in its heading, as in Excel: it lists the column's values with their
 number of lines; **type** in its search box to find values (the values found are ticked), or **tick** the ones
 to show. The table follows at once; **OK** (Enter, or a click outside) keeps the filter, **Cancel** (Escape)
 puts back the one before. Each list only shows the values left by the other filters, the filter box and the
@@ -53,8 +55,8 @@ their widths, and the list of filters in use is updated when it closes.
 as an Excel workbook (`{file}_orders.xlsx`), for every customer: all the lines that the filter box, the switch
 and the column filters leave (with none, every line of the file), not only the rows drawn on screen; text
 typed in the filter box just before counts too. One sheet "Order lines" with the table's columns (PO / Type / Delivery
-no. / Order plan / Source / Shipment, Style, UPC, Colour, Size, Item / Option, In-store date, Delivery date, Quantity,
-File no). An empty field is an
+no. / Order plan / Source / Shipment, Style, Master style, UPC, Colour, Size, Size group, Item / Option, In-store date,
+Delivery date, Quantity, File no). An empty field is an
 empty cell. Texts stay texts, exactly as in the file (a size "8", a PO "87804" or a UPC "198627125845" is not
 turned into a number; Excel's green "number stored as text" marks are switched off), quantities are numbers
 (1,260), dates are real Excel dates shown as yyyy-mm-dd; Source is written as the table writes it ("Store IS").
@@ -68,8 +70,8 @@ for the ERP.
 **Send to Epicoms: versions and changes.** When the order lines are on screen, the card **Epicoms** above them
 says which version of the order this upload is and has the button **Send to Epicoms** (it sends the page's JSON:
 the order lines with their file numbers). An order is known again by its customer (Dockers: and its account) and
-its styles and orders: a style with its PO (Dunnes, Dockers) or order plan number (Uniqlo), the style alone for
-the others. So when a customer revises an order (other quantities, a size more or less) and its file is uploaded
+its styles and orders: a style with its PO (Dunnes, Dockers, Next, Academy) or order plan number (Uniqlo), the style alone for
+the others (Kontoor: see below). So when a customer revises an order (other quantities, a size more or less) and its file is uploaded
 again, the card says **Version 2** (3, 4, …), names the version sent last (when, which file) and sums up what
 changed: "2 quantity changed · 1 added · 1 removed · Units 6,109 → 6,139 (+30)". The tab **Changes since v1**
 lists the lines that differ: Changed (the quantity of version 1, now, the difference), Added (a line that was
@@ -92,7 +94,7 @@ already in Epicoms) will be given later. Until then the portal server keeps what
 (`<customer>/TEST-DUNNES-0001/`) with `so.json` (its styles and orders, one entry per version) and `v1.json`,
 `v2.json`, … (each version as sent). The card shows "Test mode". Deleting the folder starts again from nothing.
 When the APIs come, only the test store (`TestStore` in `epicoms.py`) is replaced; the page and the comparison
-stay.
+stay. (Kontoor's sizes are put into the version sent last, so the portal must still be able to read that version back.)
 
 *To try it:* upload `dunnes/data/input/Dunnes_order_commit_file.xlsx` → Send to Epicoms (version 1) → upload
 the same file again: Version 2, "No changes", every file number given back → upload a changed copy (change a
@@ -167,12 +169,48 @@ columns Type and Delivery no. (after PO) and Item / Option (after Size), and the
 Totals nor "Checked with Total" is shown (the warning NOT_CHECKED says so). A row of a delivery that cannot be read (its
 label changed, a heading row deleted) is an error, never a delivery lost in silence. See [next/](../next/) for the rules.
 
+**Academy: pack and non-pack units together.** An Academy file has a row for every item that a PO orders on its own, and
+one for every pack the item comes in. Both are real units, so an order line is the sum of all the rows of one PO, style, colour, size and
+delivery date. The style is `VPN (Component)` (in a pack row, `VPN` is the number of the pack) and the quantity is
+`Total Item Eaches` (in a pack row, `UOP QTY` is the number of packs). The sheet "Pivot" is never read. See
+[academy/](../academy/) for the rules.
+
+**Kontoor: one order in two steps.** Kontoor's master file has the style, the quantity and the delivery date (Target CRD),
+but no sizes; those come 30 to 60 days later, in PO files. So the order is sent to Epicoms twice or more:
+
+1. *The master file.* The page asks for the month (each month tab, e.g. "Oct Buy", is a sales order of its own; without it
+   the API answers TAB_MISSING with the tabs) and shows one line per style with an empty size. **Send to Epicoms** sends it
+   as version 1.
+2. *The PO files, one by one.* Upload a PO file as it arrives: the portal finds its order (by style and CRD) in the version
+   sent last, fills in the sizes of its styles and shows the whole order again. Send makes it version 2, 3, … The styles
+   that are not in the file stay as they are. The same file again changes nothing; a PO that was revised replaces its lines.
+
+The version sent last is the only place where the order is kept, so **each step must be sent before the next file is
+uploaded**. The page asks when it was not. A PO file without a sent order is CHECK FAILED with NO_MASTER. When someone else
+sent a version after a file was read, Send answers VERSION_CONFLICT and the button **Run again** reads the file on top of it.
+
+The card above Epicoms says how many styles have their sizes ("13 of 36 styles have sizes · 23 to go", **Show them** filters
+the table to the others) and has:
+
+- **Colours to type in**: a box for each exception style (its colour is not the style number), with the PO's colour code as
+  a reference. A typed colour is on all lines of the style and is kept by every later file. Send asks first when one is
+  empty. Under **Exception styles** the list itself can be changed: a style that is added needs a colour, one that is taken
+  out has its style number as colour. The list is kept on the server (`SO_PORTAL_KONTOOR_EXCEPTIONS`) and counts for every
+  Kontoor file read after that.
+- **Different from the master**: the styles whose PO quantity is not the master quantity. The PO quantity is used.
+- **POs not used**: a PO with no matching style and CRD, a changed CRD, sizes that do not add up to its total, … with the
+  reason. The other POs of the file are used.
+
+In "Changes since v1" a style that got its sizes is one row ("Sizes filled in", "6 sizes"), and so is one with another colour
+("Colour changed", "NAVY → RED"). A file number given to a style in step 1 goes to all its size lines in step 2. See
+[kontoor/](../kontoor/) for the rules.
+
 ## Setup
 
 From this folder (`portal/`), with the shared virtual environment one level up:
 
 ```powershell
-..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 8 extractors
+..\.venv\Scripts\python -m pip install -r requirements.txt       # fastapi, uvicorn, python-multipart + the 10 extractors
 ..\.venv\Scripts\python -m pip install -r requirements-dev.txt   # + pytest, httpx, openpyxl (for the tests)
 ```
 
@@ -192,14 +230,15 @@ from the internet). `python -m so_portal` works too. Stop with Ctrl+C.
 | Method | Path | Answer |
 |---|---|---|
 | GET | `/api/health` | 200 always: `status` "ok", or "degraded" when the Amazon master data cannot be loaded |
-| GET | `/api/customers` | 200: the customers, the file each sends, accepted extensions, `ratio_sizes` (Quince: the sizes of its size ratio, else null), `accounts` and `accounts_coming` (Dockers, else null), `needs_style` (true for Kiabi: send `style`), `max_upload_mb` |
-| POST | `/api/extract` | multipart/form-data: `file` (the workbook) + `file2` (Uniqlo only) + `size_ratio` (Quince only) + `account` (Dockers only) + `style` (Kiabi only) + `customer` (optional) |
+| GET | `/api/customers` | 200: the customers, the file each sends, accepted extensions, `ratio_sizes` (Quince: the sizes of its size ratio, else null), `accounts` and `accounts_coming` (Dockers, else null), `needs_style` (true for Kiabi: send `style`), `two_steps` (true for Kontoor), `max_upload_mb` |
+| POST | `/api/extract` | multipart/form-data: `file` (the workbook) + `file2` (Uniqlo only) + `size_ratio` (Quince only) + `account` (Dockers only) + `style` (Kiabi only) + `tab` (Kontoor only) + `customer` (optional) |
 | GET | `/api/file-numbers` | `?customer=amazon` (or `?buyer=...`): 200 `{customer, buyer, count, file_numbers}`, the buyer's active file numbers from CIMS |
 | POST | `/api/epicoms/check` | JSON `{customer, account, orders}`: 200 `{mode, found, so_id, version, previous, summary, changes, carry}`: the version this upload becomes and what changed since the version sent last |
 | POST | `/api/epicoms/send` | JSON `{so_id, version, report}`: 200 `{status: "SENT", so_id, version, sent_at, …}`: Send to Epicoms (test mode: kept on the server) |
+| GET, POST | `/api/kontoor/exceptions` | the Kontoor styles whose colour is typed by hand: 200 `{styles, expected, default}`; POST `{"styles": [...]}` keeps the whole list |
 
-`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo`, `quince`, `dockers`, `kiabi` or `next`; case
-and spaces are ignored. It may also be a query parameter (`/api/extract?customer=walmart`); the form field wins.
+`customer`: `auto` (default; empty is auto too), `amazon`, `dunnes`, `walmart`, `uniqlo`, `quince`, `dockers`, `kiabi`, `next`, `academy` or `kontoor`;
+case and spaces are ignored. It may also be a query parameter (`/api/extract?customer=walmart`); the form field wins.
 
 `file2`: **Uniqlo only**, its second file. Uniqlo sends the Raw Material Order List Report and the
 Finished Goods Order List; either one may be `file` (they are told apart by their sheets). The
@@ -224,11 +263,18 @@ out). Empty or not sent: the one in the file name; when that has none either, ST
 used) and `style_in_file_name` (or null). A text that cannot be a style number (over 40 characters, no letter or digit), or a
 `style` sent for another customer, is refused (BAD_REQUEST).
 
+`tab`: **Kontoor only**, the month tab of its master file, e.g. `Oct Buy` (case and spaces ignored). A master file with one
+month tab does not need it, a PO file has none (it is ignored there). Empty, not sent or not in the file: TAB_MISSING, and
+the error answer has the month tabs in `tabs`: `[{"name": "Oct Buy", "title": "Carryover Buy - Oct (Season: Sum 27)",
+"styles": 36, "quantity": 209400}, …]`. A `tab` sent for another customer is refused (BAD_REQUEST). A PO file is read on top
+of the version sent last (`/api/epicoms/send`), so send the master's order first.
+
 ```powershell
 curl.exe -F "file=@Dunnes_order_commit_file.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract
 curl.exe -F "file=@RawMaterialOrderListReport.xlsx" -F "file2=@FinishedGoodsOrderList.xls" -F "customer=uniqlo" http://127.0.0.1:8000/api/extract
 curl.exe -F "file=@F1-- Forecast Epic 1202.xlsx" -F "customer=quince" -F "size_ratio={\"*\": {\"XS\": 10.3, \"S\": 29.5, \"M\": 32.2, \"L\": 19.5, \"XL\": 8.5}}" http://127.0.0.1:8000/api/extract
 curl.exe -F "file=@order.xlsx" -F "customer=kiabi" -F "style=FKS27SDBROD" http://127.0.0.1:8000/api/extract
+curl.exe -F "file=@master.xlsx" -F "customer=kontoor" -F "tab=Oct Buy" http://127.0.0.1:8000/api/extract
 ```
 
 ```python
@@ -252,9 +298,11 @@ else:                                # the error envelope
 Three keys first, then every key of the extractor's report, unchanged and in its order:
 
 ```
-customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince" | "dockers" | "kiabi" | "next"
-customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince" | "Dockers" | "Kiabi" | "Next"
-detected           true = recognised from the sheet names (Kiabi, Next: the headings); false = chosen by the caller
+customer           "amazon" | "dunnes" | "walmart" | "uniqlo" | "quince" | "dockers" | "kiabi" | "next" |
+                   "academy" | "kontoor"
+customer_name      "Amazon" | "Dunnes Stores" | "Walmart" | "Uniqlo" | "Quince" | "Dockers" | "Kiabi" | "Next" |
+                   "Academy" | "Kontoor"
+detected           true = recognised from the sheet names (Kiabi, Next, Kontoor: the headings); false = chosen by the caller
 status             "PASS" | "CHECK FAILED"
 message            one sentence
 file               the uploaded file name (Uniqlo: "<raw material file> + <finished goods file>", and
@@ -262,15 +310,19 @@ file               the uploaded file name (Uniqlo: "<raw material file> + <finis
 account, account_name  Dockers only, right after file: "liverpool", "Liverpool"
 style, style_in_file_name  Kiabi only, right after file: the style number used; the one in the file name, or null
 supplier, booking_ref  Next only, right after file: the supplier and the booking ref, or null
+kind, tab, title, based_on  Kontoor only, right after file: "master" or "po"; the month tab and its title; the version the
+                   file was read on top of, {so_id, version}, or null
 orders[]           {style, colour, size, delivery_date, quantity}  + po (Dunnes) / source (Walmart) /
                    order_plan_number (Uniqlo) / po + upc (Dockers) / shipment (Kiabi) / po + type + delivery_no +
-                   item_option (Next)
+                   item_option (Next) / po (Academy) / po + master_style + size_group (Kontoor: size and po are null until
+                   a PO file fills them in, colour is null for a style whose colour is typed by hand)
 totals             lines, quantity, ... (per customer; Quince also file_quantity, the units in the file; Kiabi also
                    confirmed_quantity, the Supplier Confirmed Qty; Next also deliveries, and file_quantity, the
-                   Totals of its deliveries added up)
+                   Totals of its deliveries added up; Kontoor also sized_styles, unsized_styles, master_quantity and
+                   difference, the units more or less than in the master file)
 validation         the checks against the file's own totals
 errors[], warnings[]
-...                customer-specific keys (master, pos, sku, sources, styles, aex, ...)
+...                customer-specific keys (master, pos, sku, sources, styles, aex, not_used, ...)
 schema_version, tool, generated_at
 ```
 
@@ -308,6 +360,8 @@ each once, in the service's order. Nothing is saved. The buyer name sent for eac
 | `dockers` | Dockers |
 | `kiabi` | Kiabi |
 | `next` | Next |
+| `academy` | Academy |
+| `kontoor` | Kontoor |
 
 `buyer=` sends another name instead (e.g. `GU`); the page has the same field (Buyer + Reload) and
 remembers it per customer until the page is closed. Errors: `BAD_REQUEST` (neither customer nor
@@ -331,6 +385,8 @@ previous   {version, sent_at, file, lines, quantity} of the version sent last, o
 summary    {lines_before, lines_after, unchanged, changed, added, removed, quantity_before, quantity_after, difference}
 changes[]  {change: "changed" | "added" | "removed", key: the line's fields but the quantity, lines: its indexes in
            orders ([] when removed), quantity_before, quantity_after, difference, file_no_before}
+           Kontoor also "sized" (a style got its sizes: lines = its size lines, the quantities of the whole style) and
+           "coloured" (colour_before, colour_after; no quantities), with `sized` and `coloured` in the summary
 carry[]    per line of orders: {file_no, delivery_date} of the same line in the version sent last (delivery_date:
            Walmart, worked out on the page), or null
 ```
@@ -339,6 +395,11 @@ The same order = the same customer (and Dockers account) and at least one of the
 style) pairs as the version sent last of a sales order; when several share some, the one that shares the most
 (then the one sent last). The same line = the same fields except `quantity` and `file_no` (Walmart: `in_store_date`
 instead of the delivery date worked out on the page), as text: case, spaces and empty fields do not count.
+
+**Kontoor** also sends `based_on`, `tab` and `title` of its report with the check. The order is the one in `based_on`; a
+master file read before anything was sent has null, and is a new order. When another version was sent since (`based_on` is
+not the version sent last, or the month was sent meanwhile), check and send answer 409 VERSION_CONFLICT: read the file again
+(`/api/extract`), so that nothing sent in between is lost. After a send, `based_on` of the page's JSON is the version sent.
 
 **send**: `{"so_id": null, "version": 1, "report": {...the page's JSON...}}`: `so_id` and `version` as the check
 said (null and 1 for a new order); `report` must have `status` "PASS" and order lines. The answer:
@@ -368,23 +429,25 @@ INTERNAL_ERROR: the same id is in the server log, next to the traceback.
 |---|---|---|
 | `NO_FILE` | 400 | no `file` part, not a multipart request, text instead of a file, or an empty file name; Uniqlo with only one file |
 | `EMPTY_FILE` | 400 | the file has 0 bytes |
-| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince / dockers / kiabi / next |
+| `INVALID_CUSTOMER` | 400 | `customer` is not auto / amazon / dunnes / walmart / uniqlo / quince / dockers / kiabi / next / academy / kontoor |
 | `STYLE_MISSING` | 400 | Kiabi: no `style` was sent, and the file name does not have the style number either |
-| `BAD_REQUEST` | 400 | the request cannot be read (malformed multipart, more than one file in a field or more than two in all, ...); a `file2` for a one-file customer; a `size_ratio` that cannot be used, or sent for a customer other than Quince; an `account` that is coming or unknown, or sent for a customer other than Dockers; a `style` that cannot be a style number, or sent for a customer other than Kiabi; `/api/epicoms/*`: a body that is not JSON or not as described |
+| `TAB_MISSING` | 400 | Kontoor: the master file has several month tabs and no `tab` was sent, or it has no such tab; `tabs` in the answer lists them |
+| `BAD_REQUEST` | 400 | the request cannot be read (malformed multipart, more than one file in a field or more than two in all, ...); a `file2` for a one-file customer; a `size_ratio` that cannot be used, or sent for a customer other than Quince; an `account` that is coming or unknown, or sent for a customer other than Dockers; a `style` that cannot be a style number, or sent for a customer other than Kiabi; a `tab` sent for a customer other than Kontoor; `/api/epicoms/*` and `/api/kontoor/exceptions`: a body that is not JSON or not as described |
 | `FILE_TOO_LARGE` | 413 | a file larger than `SO_PORTAL_MAX_UPLOAD_MB` (the limit is per file; checked from Content-Length before reading, and while reading) |
 | `NOT_EXCEL` | 415 | the bytes are not a spreadsheet (PDF, image, CSV/text, HTML, Word, ZIP, Excel's `~$` lock file, ...) |
 | `ENCRYPTED_FILE` | 415 | the workbook is protected with a password |
-| `UNSUPPORTED_FORMAT` | 415 | a real .xls / .xlsb / .ods for Dunnes or Walmart (they read .xlsx only); .xlsb / .ods for Uniqlo, Quince, Dockers, Kiabi or Next (.xlsx and .xls) |
-| `CUSTOMER_NOT_DETECTED` | 422 | auto: no customer (or more than one) matches the sheet names (Kiabi, Next: the headings) |
-| `WRONG_CUSTOMER` | 422 | the chosen customer does not match: the sheet names (Kiabi, Next: the headings) belong to another customer; or Uniqlo's `file2` belongs to another customer |
+| `UNSUPPORTED_FORMAT` | 415 | a real .xls / .xlsb / .ods for Dunnes or Walmart (they read .xlsx only); .xlsb / .ods for Uniqlo, Quince, Dockers, Kiabi, Next, Academy or Kontoor (.xlsx and .xls) |
+| `CUSTOMER_NOT_DETECTED` | 422 | auto: no customer (or more than one) matches the sheet names (Kiabi, Next, Kontoor: the headings) |
+| `WRONG_CUSTOMER` | 422 | the chosen customer does not match: the sheet names (Kiabi, Next, Kontoor: the headings) belong to another customer; or Uniqlo's `file2` belongs to another customer |
 | `INVALID_FILE` | 422 | the workbook is damaged, or the extractor cannot use it (its message says why) |
 | `MASTER_DATA_ERROR` | 503 | the Amazon master data cannot be loaded (a server-side problem) |
 | `BUSY` | 503 | no process to check whether the file is Next's (auto, Quince, Dockers, or a customer whose sheet names are not found), or to read a Next file, was free within 60 s: other uploads are being read; upload it again in a minute |
 | `FILE_LIST_ERROR` | 502 | `/api/file-numbers` only: the CIMS file list service failed (see above) |
-| `VERSION_CONFLICT` | 409 | `/api/epicoms/send`: the order was sent meanwhile (another version) or the test store was cleared; check again |
+| `VERSION_CONFLICT` | 409 | `/api/epicoms/send`: the order was sent meanwhile (another version) or the test store was cleared; check again (Kontoor, also `/api/epicoms/check`: read the file again) |
 | `NOT_SENDABLE` | 422 | `/api/epicoms/send`: the result is not PASS, or has no order lines |
 | `REQUEST_TOO_LARGE` | 413 | `/api/epicoms/*`: a request over 64 MB |
-| `EPICOMS_ERROR` | 503 | `/api/epicoms/*`: the Epicoms test store cannot be read or written (see `SO_PORTAL_EPICOMS_STORE`) |
+| `EPICOMS_ERROR` | 503 | `/api/epicoms/*`: the Epicoms test store cannot be read or written (see `SO_PORTAL_EPICOMS_STORE`); for Kontoor also `/api/extract`, which reads the version sent last |
+| `EXCEPTIONS_ERROR` | 503 | the list of Kontoor exception styles cannot be read or written (see `SO_PORTAL_KONTOOR_EXCEPTIONS`) |
 | `INTERNAL_ERROR` | 500 | an unexpected error; send the file and the error `id` to support |
 | `NOT_FOUND` | 404 | unknown address |
 | `METHOD_NOT_ALLOWED` | 405 | wrong method, e.g. GET /api/extract |
@@ -400,6 +463,7 @@ Sheet names are compared in lower case, with en/em dashes as `-` and single spac
 - **Amazon**: a sheet "Vendor Central Excel Output" or "Vendor Central Feedback".
 - **Dunnes**: a sheet whose name starts with "SKU", and at least one sheet whose name starts with a digit (a PO sheet, e.g. "87804- GRP").
 - **Uniqlo**: a sheet "ExcelOut(Color)" (Raw Material Order List Report) or "ExcelOut(PO)" (Finished Goods Order List); spaces ignored.
+- **Academy**: a sheet "Complex Pack Item Details". (An Academy file whose sheet was renamed is read when Academy is chosen.)
 - **Quince**: a sheet "Detail" (the forecast export).
 - **Dockers**: a sheet "EPIC" (the Liverpool order file; "EPIC (2)" and "EPIC (3)" are old copies and do not count).
 - **Kiabi**: a sheet "Sheet" (as many exports have), but only when no other customer matches and the headings are Kiabi's
@@ -423,11 +487,15 @@ Sheet names are compared in lower case, with en/em dashes as `-` and single spac
   reading), a Quince or Dockers upload none. At most 3 such processes run at the same time, at most 2 of them checks (a
   check waits in the event loop, holding no worker thread): an upload waits at most 60 s, then BUSY (503). (The sheet names of every upload, and Kiabi's check, are still read in the portal's
   own process, as before Next was added.) See [next/](../next/), "Big sheets".
+- **Kontoor**: when no other customer matches (or only Quince's "Detail" or Dockers' "EPIC" does) and a sheet is named after
+  a month's buy ("Oct Buy") or as an export names it ("Sheet1"), a file of at most 15 MB is opened: a master file has a tab
+  with the headings Style, Buy Request Qty and Target CRD, a PO file a tab with a "PO : " line and the size table. For auto
+  they win over "Detail" and "EPIC", as Next's do. A Kontoor file with other sheet names is read when Kontoor is chosen.
 
-The sheet names of Quince ("Detail") and Dockers ("EPIC") are common, so each counts only when Amazon, Dunnes, Walmart and Uniqlo do not match. When Next's headings are found too, auto picks Next, and Quince or Dockers can still be chosen. Otherwise a workbook with both "Detail" and "EPIC" fits two customers (CUSTOMER_NOT_DETECTED: choose one).
+The sheet names of Quince ("Detail") and Dockers ("EPIC") are common, so each counts only when Amazon, Dunnes, Walmart, Uniqlo and Academy do not match. When Next's or Kontoor's headings are found too, auto picks Next or Kontoor, and Quince or Dockers can still be chosen. Otherwise a workbook with both "Detail" and "EPIC" fits two customers (CUSTOMER_NOT_DETECTED: choose one).
 
-Auto-detect needs exactly one match (or Next's headings next to "Detail" / "EPIC"). A chosen customer is refused (WRONG_CUSTOMER) only when the
-sheet names (Kiabi, Next: the headings) match another customer; when they match nobody, the chosen extractor still runs.
+Auto-detect needs exactly one match (or Next's or Kontoor's headings next to "Detail" / "EPIC"). A chosen customer is refused (WRONG_CUSTOMER) only when the
+sheet names (Kiabi, Next, Kontoor: the headings) match another customer; when they match nobody, the chosen extractor still runs.
 
 ## Settings (environment variables)
 
@@ -439,6 +507,7 @@ sheet names (Kiabi, Next: the headings) match another customer; when they match 
 | `SO_PORTAL_FILE_API_URL` | the CIMS `GetBuyerWiseActiveFileList` address | where the file numbers come from |
 | `SO_PORTAL_FILE_API_AUTH` | (none) | the credentials the CIMS service needs (it answers HTTP 401 without them) |
 | `SO_PORTAL_EPICOMS_STORE` | `portal/data/epicoms-test` | Send to Epicoms, test mode: the folder where what is sent is kept |
+| `SO_PORTAL_KONTOOR_EXCEPTIONS` | `portal/data/kontoor-exceptions.json` | the Kontoor styles whose colour is typed by hand (made when the list is changed on the page) |
 
 `SO_PORTAL_FILE_API_AUTH` is what Postman sends in its Authorization tab. In Postman click **Code**
 (top right), choose cURL, and copy the value of the `Authorization` header, e.g. `Basic dXNlcjpwYXNz`
@@ -452,7 +521,7 @@ setx SO_PORTAL_FILE_API_AUTH "Basic dXNlcjpwYXNz"      # kept for new windows
 
 A wrong value stops the start with a message naming the variable. The Amazon master data is loaded
 at start and reloaded automatically when its files change. If it cannot be loaded, the portal still
-starts: Dunnes and Walmart work, Amazon uploads answer MASTER_DATA_ERROR and `/api/health` says
+starts: the other customers work, Amazon uploads answer MASTER_DATA_ERROR and `/api/health` says
 "degraded" with the reason.
 
 ## Logs
@@ -467,10 +536,12 @@ and time. One line per Epicoms check (customer, sales order, version, changed / 
 ```
 src/so_portal/   app.py (routes, errors, middleware), customers.py (registry, master cache, run),
                  detect.py (file sniffing, customer detection), file_numbers.py (the CIMS file list),
-                 epicoms.py (Send to Epicoms: versions, changes, the test store), config.py, cli.py,
+                 epicoms.py (Send to Epicoms: versions, changes, the test store), kontoor.py (Kontoor: a file read on top
+                 of the version sent last; the exception styles), files.py (JSON files), config.py, cli.py,
                  static/ (the page)
-data/            not in git: epicoms-test/ (the Epicoms test store), epicoms-demo/ (changed copies to try it)
-tests/           pytest; uses the sample files of the eight customer folders (skipped when missing)
+data/            not in git: epicoms-test/ (the Epicoms test store), epicoms-demo/ (changed copies to try it),
+                 kontoor-exceptions.json (once the list was changed)
+tests/           pytest; uses the sample files of the ten customer folders (skipped when missing)
 ```
 
 ## Tests

@@ -10,6 +10,10 @@
    (when the file name has it, the box is filled from there).
    Next only: each line also has the Type (Online / Retail), the Delivery no. and the Item / Option code; the facts
    show the booking ref of the report, and "Totals" (its deliveries' Totals added up) when they differ from the units.
+   Kontoor only: its order comes in two steps. The master file (the user chooses its month tab) has no sizes and is sent
+   first; each PO file that comes later fills in the sizes on top of the version sent last, and is sent as the next
+   version. A card says how many styles have sizes, asks for the colours that are typed by hand, and lists what differs
+   from the master and the POs that were not used.
    Send to Epicoms: the card "Epicoms" says which version of the order this upload is (an order sent before comes again
    as version 2, 3, ...) and sends it; the tab "Changes" lists what differs from the version sent last.
    Plain JavaScript, no build step, no external requests. Server and file data never go into
@@ -20,7 +24,8 @@
   // ---------------------------------------------------------------- settings
 
   const API = { health: "/api/health", customers: "/api/customers", extract: "/api/extract",
-    fileNumbers: "/api/file-numbers", epicomsCheck: "/api/epicoms/check", epicomsSend: "/api/epicoms/send" };
+    fileNumbers: "/api/file-numbers", epicomsCheck: "/api/epicoms/check", epicomsSend: "/api/epicoms/send",
+    kontoorExceptions: "/api/kontoor/exceptions" };
   const PAGE_ROWS = 1000;                  // table rows added per "Show more"
   const PREVIEW_ROWS = 100;                // rows drawn while a column filter pop-up is open (each tick redraws them)
   const MAX_PROBLEMS = 200;                // items listed per problem group
@@ -63,6 +68,10 @@
       extensions: [".xlsx", ".xlsm", ".xls"], needsStyle: true },
     { id: "next", name: "Next", file: "Contract Confirmation Report", file2: "",
       extensions: [".xlsx", ".xlsm", ".xls"] },
+    { id: "academy", name: "Academy", file: "Order Commit file (sheet 'Complex Pack Item Details')", file2: "",
+      extensions: [".xlsx", ".xlsm", ".xls"] },
+    { id: "kontoor", name: "Kontoor", file: "Master file (choose its month tab), then the PO files with the sizes", file2: "",
+      extensions: [".xlsx", ".xlsm", ".xls"], twoSteps: true },
   ];
   // The errors that say that the file chosen is not the right one (the others: it can be read later)
   const WRONG_FILE = new Set(["NOT_EXCEL", "ENCRYPTED_FILE", "UNSUPPORTED_FORMAT", "EMPTY_FILE", "FILE_TOO_LARGE",
@@ -141,6 +150,7 @@
     upload: $("upload"), customerSet: $("customer-set"), customerOptions: $("customer-options"),
     accountRow: $("account-row"), accountOptions: $("account-options"), accountComing: $("account-coming"),
     styleRow: $("style-row"), styleInput: $("style-input"), styleRead: $("style-read"), styleHint: $("style-hint"),
+    tabSet: $("tab-set"), tabOptions: $("tab-options"), tabHint: $("tab-hint"),
     customerHint: $("customer-hint"), drop: $("drop"), dropTitle: $("drop-title"), dropTypes: $("drop-types"),
     fileInput: $("file-input"),
     fileRow: $("file-row"), fileName: $("file-name"), fileSize: $("file-size"), fileNote: $("file-note"),
@@ -167,6 +177,8 @@
     accounts: new Map(), // per customer: the account the user chose
     styleTyped: false,   // Kiabi: a style no. was typed that the lines on screen do not have
     styleForFile: false, // …and it is for the file chosen now (it is still to be read), not for the next one
+    // Kontoor: the month tabs of the file with this key (fileKey), and the one chosen ("" = not yet)
+    tab: { key: "", list: [], chosen: "" },
     fileLists: new Map(), // file numbers loaded in this visit, per "customer|buyer" (Reload asks again)
     buyers: new Map(),   // per customer: the buyer name the user asked for (when not the default one)
     colf: null,          // the column filter pop-up that is open (one at a time)
@@ -194,11 +206,11 @@
     return [...new Set(list)];
   }
 
-  /* The customers by division, in the order shown. A customer not named here (a new one from the server) goes into
-     Div 2, before Uniqlo, which is always Div 2's last. */
+  /* The customers by division, in the order shown (Uniqlo first in Div 2). A customer not named here (a new one
+     from the server) goes at the end of Div 2. */
   const DIVISIONS = [
     { name: "Div 1", tone: "d1", ids: ["walmart"] },
-    { name: "Div 2", tone: "d2", ids: ["amazon", "quince", "dockers", "uniqlo"], rest: true, last: "uniqlo" },
+    { name: "Div 2", tone: "d2", ids: ["uniqlo", "amazon", "quince", "dockers", "academy", "kontoor"], rest: true },
     { name: "Div 3", tone: "d3", ids: ["dunnes", "kiabi", "next"] },
   ];
 
@@ -209,14 +221,10 @@
     const named = new Set(DIVISIONS.flatMap((d) => d.ids));
     const groups = DIVISIONS.map((d) => {
       let list = d.ids.map((id) => options.find((c) => c.id === id)).filter(Boolean);
-      if (d.rest) {
-        const others = options.filter((c) => !named.has(c.id));
-        const k = list.findIndex((c) => c.id === d.last);
-        list = k < 0 ? [...list, ...others] : [...list.slice(0, k), ...others, ...list.slice(k)];
-      }
+      if (d.rest) list = [...list, ...options.filter((c) => !named.has(c.id))];
       return list.length ? h("div", { className: `div-group ${d.tone}`, role: "group", "aria-label": d.name },
         h("div", { className: "div-head" }, h("span", { className: "div-tag", text: d.name })),
-        h("div", { className: "cust-list" }, list.map((c) => h("label", { className: "cust" },
+        h("div", { className: "cust-list" }, list.map((c) => h("label", { className: "cust", title: c.name },
           h("input", { type: "radio", name: "customer", value: c.id, checked: c.id === selected }),
           h("span", { className: "cust-face" },
             h("span", { className: "cust-mono", "aria-hidden": "true", text: c.name.charAt(0).toUpperCase() }),
@@ -340,6 +348,40 @@
     els.styleInput.focus();
   }
 
+  // ---- Kontoor: the month tab. A master file has a tab per month, and each is a sales order of its own. The server
+  // names them (TAB_MISSING); they are shown under the file, and a click reads the file with that tab. They stay there to
+  // choose another month, until another file is chosen.
+
+  const twoSteps = (id) => { const c = customerById(id); return Boolean(c && c.twoSteps); };
+  /** The month tab to send with this file ("" = none: not chosen yet, a PO file, or another customer). */
+  const tabToUpload = (customer, file) => (twoSteps(customer) && state.tab.key === fileKey(file) ? state.tab.chosen : "");
+
+  function updateTabUi() {
+    const file = state.files[0];
+    const shown = Boolean(file && twoSteps(selectedCustomer()) && state.tab.list.length > 1 && state.tab.key === fileKey(file));
+    els.tabSet.hidden = !shown;
+    if (!shown) return;
+    for (const input of els.tabOptions.querySelectorAll("input")) input.checked = input.value === state.tab.chosen;
+    els.tabHint.textContent = state.tab.chosen ? "Each month is a sales order of its own. Click another month to read that one."
+      : "Each month is a sales order of its own. Click one and it is read at once.";
+  }
+
+  /** The master file has several month tabs and none was chosen: ask. */
+  function askTab(tabs) {
+    const file = state.files[0];
+    const list = tabs.filter((t) => isObject(t) && typeof t.name === "string" && t.name);
+    state.tab = { key: file ? fileKey(file) : "", list, chosen: "" };
+    els.tabOptions.replaceChildren(...list.map((t) => h("label", { className: "seg-option", title: t.title || null },
+      h("input", { type: "radio", name: "month-tab", value: t.name }),
+      h("span", {}, h("strong", {}, t.name), h("small", {}, `${plural(Number(t.styles) || 0, "style", "styles")} · `
+        + `${nf.format(Number(t.quantity) || 0)} pcs`)))));
+    updateTabUi();
+    setBanner("warn", "Choose the month", `'${file ? file.name : "The file"}' has ${nf.format(list.length)} month tabs, and each `
+      + "is a sales order of its own. Click the month above and it is read at once.");
+    const first = els.tabOptions.querySelector("input");
+    if (first) first.focus();
+  }
+
   function normaliseCustomers(data) {
     if (!isObject(data) || !Array.isArray(data.customers)) return null;
     const list = data.customers.filter((c) => isObject(c) && typeof c.id === "string" && c.id && c.id !== "auto")
@@ -350,7 +392,7 @@
           .map((a) => ({ id: a.id, name: String(a.name || a.id) })) : [],
         accountsComing: Array.isArray(c.accounts_coming)
           ? c.accounts_coming.filter((z) => typeof z === "string" && z.trim()) : [],
-        needsStyle: c.needs_style === true }));
+        needsStyle: c.needs_style === true, twoSteps: c.two_steps === true }));
     return list.length ? list : null;
   }
 
@@ -423,8 +465,9 @@
 
   function takeFiles(files, isFolder) {
     if (state.busy || popupOpen() || !files.length) return;
-    if (!confirmDiscard()) return;           // keep the file numbers assigned on screen
     const sameAgain = state.files.length > 0 && sameFile(state.files[0], files[0]);
+    // keep the file numbers assigned on screen, and (Kontoor) the sizes that were not sent yet
+    if (!(sameAgain ? confirmDiscard() : confirmNextFile())) return;
     let list = files.slice(0, 2);
     // A two-file customer (Uniqlo): a single file is added to the one already chosen.
     if (needsTwo(selectedCustomer()) && files.length === 1 && state.files.length === 1 && !isFolder
@@ -443,6 +486,7 @@
 
   /** The chosen file(s) in the file row, with a note when more files were chosen than the customer uses. */
   function showFiles() {
+    updateTabUi();
     if (!state.files.length) return;
     const used = needsTwo(selectedCustomer()) ? 2 : 1;
     const shown = state.files.slice(0, used);
@@ -547,12 +591,16 @@
     }
     if (runId !== state.run) return;
     if (problem) showError(problem);
-    else upload(send, customer, runId, ratioToUpload(customer, send), account, needsStyle(customer) ? styleText() : "");
+    else {
+      upload(send, customer, runId, ratioToUpload(customer, send), account, needsStyle(customer) ? styleText() : "",
+        tabToUpload(customer, send[0]));
+    }
   }
 
   /** POST the file(s): 'file', and 'file2' for a two-file customer (Uniqlo; the server tells them apart); Quince: the
-      size ratio in 'size_ratio' once it was calculated; Kiabi: the style no. in 'style', when there is one in its box. */
-  function upload(files, customer, runId, ratio, account, style) {
+      size ratio in 'size_ratio' once it was calculated; Kiabi: the style no. in 'style', when there is one in its box;
+      Kontoor: the month tab in 'tab', once it was chosen. */
+  function upload(files, customer, runId, ratio, account, style, tab) {
     const form = new FormData();
     form.append("customer", customer);
     form.append("file", files[0], files[0].name);
@@ -560,6 +608,7 @@
     if (ratio) form.append("size_ratio", JSON.stringify(ratio));
     if (account) form.append("account", account);
     if (style) form.append("style", style);
+    if (tab) form.append("tab", tab);
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
     const finish = (handler) => () => {
@@ -597,6 +646,7 @@
     const active = document.activeElement;
     if (on) state.focusBack = active;
     els.customerSet.disabled = on;
+    els.tabSet.disabled = on;
     els.styleInput.disabled = on;
     els.styleRead.disabled = on;
     els.runAgain.disabled = on;
@@ -661,6 +711,7 @@
         && typeof body.error.code === "string") {
       const e = body.error;
       if (e.code === "STYLE_MISSING") { askStyle(); return; }      // (Kiabi) nothing is wrong: the page asks for it
+      if (e.code === "TAB_MISSING" && Array.isArray(body.tabs)) { askTab(body.tabs); return; }        // (Kontoor) the same
       showError({ code: e.code, message: String(e.message || "The server could not read the file."),
         hint: e.hint ? String(e.hint) : null, id: e.id ? String(e.id) : null, envelope: body });
     } else {
@@ -779,14 +830,18 @@
       // version: +1 per change of the file numbers; JSON text / JSON tab / Copy or Download are at a version
       version: 0, jsonVersion: -1, jsonText: null, shownVersion: -1, savedVersion: 0,
       epicoms: newEpicoms(),       // Send to Epicoms: the version of this upload, the changes since the one sent last
+      steps: stepsView(report, orders),   // Kontoor: its styles, for the card (null for another customer)
     };
     state.view = view;
     clearStyle();                                               // (a style typed was not for another customer's file)
     if (needsStyle(report.customer)) els.styleInput.value = styleShown();    // the style of the lines, as the server wrote it
     updateStyleUi();
-    const sendable = !asking && orders.length > 0;
+    if (view.steps && typeof report.tab === "string" && report.kind === "master") state.tab.chosen = report.tab;
+    updateTabUi();
+    // (Kontoor: the POs of a file that fits no order that was sent are shown, but there is nothing to send)
+    const sendable = !asking && orders.length > 0 && !(view.steps && !view.steps.styles.length);
     els.result.replaceChildren(...[factsEl(view), sourceNote(report), undatedNote(view), problemsEl(report, asking),
-      ratio && ratio.rows.length ? ratioCard(view) : null, sendable ? epicomsCard(view) : null,
+      ratio && ratio.rows.length ? ratioCard(view) : null, stepsCard(view), sendable ? epicomsCard(view) : null,
       asking ? null : tabsEl(view)].filter(Boolean));
     if (!asking) {
       renderRows(view, true);
@@ -829,6 +884,7 @@
         "fact-customer"),
     ];
     if (needsStyle(report.customer)) items.push(fact("Style no.", String(report.style || "—"), "fact-style"));
+    if (view.steps && report.tab) items.push(fact("Month", String(report.tab), "fact-style"));
     if (isObject(report.files)) {          // two files (Uniqlo): one fact per file
       for (const [key, value] of Object.entries(report.files)) {
         items.push(fact(FILE_LABELS[key] || humanise(key), String(value || "—"), "fact-file"));
@@ -848,6 +904,16 @@
       if (key === "confirmed_quantity" && Number(value) === Number(totals.quantity)) continue;
       // Next: its file_quantity is the Totals of the deliveries added up ("Totals"), only when every delivery has one
       if (next && key === "file_quantity" && !nextTotalsTell(report)) continue;
+      // Kontoor: "13 of 36" styles with sizes, and the difference from the master when there is one
+      if (view.steps && ["sized_styles", "unsized_styles", "master_quantity"].includes(key)) continue;
+      if (view.steps && key === "styles" && totals.sized_styles != null) {
+        items.push(fact("Styles with sizes", `${fmtValue(totals.sized_styles)}\u00a0of\u00a0${fmtValue(value)}`, "fact-num"));
+        continue;
+      }
+      if (view.steps && key === "difference") {
+        if (value) items.push(fact("Against the master", fmtDiff(value), "fact-num"));
+        continue;
+      }
       const label = view.daysGap && key === "delivery_dates" ? "In-store dates"
         : next && key === "file_quantity" ? "Totals" : TOTAL_LABELS[key] || humanise(key);
       items.push(fact(label, fmtValue(value), "fact-num"));
@@ -886,24 +952,32 @@
     return h("p", { className: "note" }, `${text}.`);
   }
 
-  /** Dockers, Kiabi and Next: which columns of the sheet the quantity, size and delivery date come from (one column can
-      give two of them: Kiabi's size breakdown), the one they are checked with (Kiabi, Next: not when a delivery has no
-      Total) and the ones not used (Dockers). */
+  /** Dockers, Kiabi, Next, Academy and Kontoor: which columns of the sheet the quantity, size and delivery date come from
+      (one column can give two of them: Kiabi's size breakdown), the one they are checked with (Kiabi, Next: not when a
+      delivery has no Total), the ones not used (Dockers, Academy) and the sheets that are not a PO (Kontoor). */
   function columnsNote(src, report) {
     const from = new Map();                     // heading -> what comes from it
     for (const [key, label] of [["quantity", "quantity"], ["size", "size"], ["delivery_date", "delivery date"]]) {
       const header = isObject(src.columns[key]) && typeof src.columns[key].header === "string" ? src.columns[key].header : "";
       if (header) from.set(header, [...(from.get(header) || []), label]);
     }
-    const parts = [...from].map(([header, labels]) => `${labels.join(" and ")} from “${header}”`);
+    const second = isObject(src.columns.dimension) && src.columns.dimension.header;        // (Kontoor: the size is in two)
+    const parts = [...from].map(([header, labels]) => `${labels.join(" and ")} from “${header}”`
+      + `${second && labels.includes("size") ? ` and “${second}”` : ""}`);
     const unused = (Array.isArray(src.not_used) ? src.not_used : []).filter((c) => isObject(c) && typeof c.header === "string" && c.header)
       .map((c) => `“${c.header}”${isPositive(c.quantity) ? ` (${plural(c.quantity, "unit", "units")})` : ""}`);
-    const sheet = typeof src.sheet === "string" && src.sheet ? `Sheet “${src.sheet}”` : "";
+    const sheet = typeof src.sheet === "string" && src.sheet ? `Sheet “${src.sheet}”`
+      : Number.isInteger(src.tabs) && src.tabs > 0 ? plural(src.tabs, "PO tab", "PO tabs") : "";
     let text = [sheet, parts.join(", ")].filter(Boolean).join(": ");
     const checked = isObject(src.checked_with) ? src.checked_with : {};
     const told = !(isObject(report) && report.customer === "next") || nextTotalsTell(report);
     if (checked.header && told) text += `. Checked with “${checked.header}” (${plural(Number(checked.quantity) || 0, "unit", "units")})`;
     if (unused.length) text += `${text ? ". " : ""}Not used: ${unused.join(", ")}`;
+    const skipped = (Array.isArray(src.skipped_sheets) ? src.skipped_sheets : []).filter((s) => typeof s === "string" && s);
+    if (skipped.length) {
+      text += `. Not read (no PO in ${skipped.length === 1 ? "it" : "them"}): ${skipped.slice(0, 10).map((s) => `“${s}”`).join(", ")}`
+        + `${skipped.length > 10 ? ` and ${nf.format(skipped.length - 10)} more` : ""}`;
+    }
     return text ? h("p", { className: "note" }, `${text}.`) : null;
   }
 
@@ -1020,8 +1094,10 @@
     if (has("source")) cols.push({ key: "source", label: "Source", display: (v) => SOURCE_LABELS[v] || v });
     if (has("shipment")) cols.push({ key: "shipment", label: "Shipment" });
     cols.push({ key: "style", label: "Style" });
+    if (has("master_style")) cols.push({ key: "master_style", label: "Master style" });
     if (has("upc")) cols.push({ key: "upc", label: "UPC" });
     cols.push({ key: "colour", label: "Colour" }, { key: "size", label: "Size" });
+    if (orders.some((o) => isObject(o) && o.size_group)) cols.push({ key: "size_group", label: "Size group" });
     if (has("item_option")) cols.push({ key: "item_option", label: "Item / Option" });
     if (has("in_store_date")) cols.push({ key: "in_store_date", label: "In-store date" });
     cols.push({ key: "delivery_date", label: "Delivery date" }, { key: "quantity", label: "Quantity", num: true });
@@ -2225,14 +2301,35 @@
 
   /** Lines have a file number that was not sent to Epicoms, copied or downloaded as JSON since the last change
       (Download Excel does not count: the JSON is what goes into the ERP). */
-  const hasUnsaved = (view) => Boolean(view && view.assigned > 0 && view.savedVersion !== view.version);
+  const hasUnsaved = (view) => Boolean(view && (view.assigned > 0 || (view.steps && view.steps.edited))
+    && view.savedVersion !== view.version);
 
   /** May the result on screen be replaced? Asks first when file numbers would be lost. */
   function confirmDiscard() {
     const view = state.view;
     if (!hasUnsaved(view)) return true;
-    return window.confirm(`${plural(view.assigned, "line has", "lines have")} a file number that was not sent to Epicoms, `
-      + "copied or downloaded as JSON yet (JSON tab; the Excel file does not count). Discard these file numbers and continue?");
+    const typed = Boolean(view.steps && view.steps.edited);
+    const what = [view.assigned ? `${plural(view.assigned, "line has", "lines have")} a file number` : "",
+      typed ? "colours were typed" : ""].filter(Boolean).join(" and ");
+    return window.confirm(`${what[0].toUpperCase()}${what.slice(1)} that ${typed ? "were" : "was"} not sent to Epicoms, copied or `
+      + `downloaded as JSON yet (JSON tab; the Excel file does not count). Discard ${typed ? "this" : "these file numbers"} and `
+      + "continue?");
+  }
+
+  /** Another file was chosen. Kontoor: the next file is read on top of the version sent last, so what is on screen must
+      be sent first, or it is not in the next result; asks when it was not. */
+  function confirmNextFile() {
+    const view = state.view;
+    const ep = view && view.epicoms;
+    if (!view || !view.steps || !ep.ui || ep.sent || String(view.report.status || "") !== "PASS"
+        || (ep.check && isObject(ep.check.previous) && !ep.changes.length)) return confirmDiscard();
+    const previous = ep.check && isObject(ep.check.previous) ? ep.check.previous : null;
+    const [what, left] = ep.changes.length && ep.changes.every((c) => c.change === "coloured") ? ["The colours typed here were", "they are"]
+      : view.report.kind === "po" ? [`The sizes of '${view.report.file}' were`, "these sizes are"]
+        : previous ? [`The changes of '${view.report.tab}' since version ${previous.version} were`, "they are"]
+          : [`The order '${view.report.tab}' was`, "this order is"];
+    return window.confirm(`${what} not sent to Epicoms yet. The next file is read on top of the version sent last, so without `
+      + `sending ${left} not in it.\n\nContinue without sending?`);
   }
 
   // ---------------------------------------------------------------- Walmart: the days gap pop-up
@@ -2783,6 +2880,261 @@
     if (view.ratio.ui.allInputs[0]) view.ratio.ui.allInputs[0].focus();
   }
 
+  // ---------------------------------------------------------------- Kontoor: an order in two steps
+  // Step 1, the master file: the order without sizes. Step 2, the PO files: each fills in the sizes of its styles. The card
+  // above "Epicoms" says how many styles have sizes, has a box for the colour of every exception style (its colour is not
+  // the style number, so it is typed here; GET / POST /api/kontoor/exceptions keeps the list of these styles), and lists
+  // the styles whose PO quantity differs from the master and the POs that were not used.
+
+  /** The styles of a Kontoor report with their order lines; null for another customer. */
+  function stepsView(report, orders) {
+    if (!twoSteps(report.customer)) return null;
+    const lines = new Map();
+    const keyOf = (o) => `${o.style}\u0001${o.delivery_date}`;
+    orders.forEach((o, i) => {
+      if (!isObject(o)) return;
+      if (lines.has(keyOf(o))) lines.get(keyOf(o)).push(i);
+      else lines.set(keyOf(o), [i]);
+    });
+    const styles = (Array.isArray(report.styles) ? report.styles : []).filter(isObject)
+      .map((s) => ({ s, lines: lines.get(keyOf(s)) || [] }));
+    return { styles, list: null, listBusy: false, carried: false, edited: false, timer: 0, ui: {} };
+  }
+
+  const typedColours = (view) => (view.steps ? view.steps.styles.filter((row) => row.s.needs_colour && row.s.colour).length : 0);
+
+  function stepsCard(view) {
+    if (!view.steps) return null;
+    const parts = [...(view.steps.styles.length ? [stepsHead(view), coloursPart(view), masterPart(view)] : []),
+      notUsedPart(view.report)].filter(Boolean);
+    return parts.length ? h("section", { className: "card steps", "aria-label": "Kontoor order" }, parts) : null;
+  }
+
+  /** Which step this is, and how many styles have their sizes. */
+  function stepsHead(view) {
+    const styles = view.steps.styles;
+    const sized = styles.filter((row) => Number(row.s.sizes) > 0).length;
+    const left = styles.length - sized;
+    const first = !sized;
+    const pass = String(view.report.status || "") === "PASS";
+    const fill = h("span", { className: "bar-fill" });
+    fill.style.width = `${(sized / styles.length) * 100}%`;
+    return h("div", { className: "steps-part" },
+      h("h2", {}, first ? "Step 1 of 2: the order without sizes" : "Step 2 of 2: the sizes"),
+      h("p", { className: "steps-sub" }, !pass ? "This result cannot be sent: see the problems above."
+        : first ? "Send it to Epicoms now; every size stays empty. When a PO file comes, upload it "
+        + "here too: it fills in the sizes of its styles, and you send the order again as the next version."
+        : left ? "Send this version, then upload the next PO file: it is read on top of the version sent last."
+          : "Every style has its sizes. A PO file that comes again replaces the sizes of its POs."),
+      first ? null : h("div", { className: "assign-progress" },
+        h("div", { className: `bar assign-bar${left ? "" : " is-done"}`, role: "progressbar", "aria-label": "Styles with sizes",
+          "aria-valuemin": "0", "aria-valuemax": String(styles.length), "aria-valuenow": String(sized) }, fill),
+        h("p", { className: `assign-progress-text${left ? "" : " is-done"}` },
+          `${nf.format(sized)} of ${plural(styles.length, "style has", "styles have")} sizes${left ? ` · ${nf.format(left)} to go` : ""}`,
+          left ? h("button", { type: "button", className: "link-btn", onclick: () => showUnsized(view) }, "Show them") : null)));
+  }
+
+  /** Filter the table to the styles without sizes. */
+  function showUnsized(view) {
+    closeColumnFilter(true, false);
+    view.ui.selectTab(view.ui.tabIndex.lines, false);
+    view.query = "";
+    view.ui.filter.value = "";
+    view.colFilters.clear();
+    view.show = "all";
+    for (const input of view.ui.showSeg.querySelectorAll("input")) input.checked = input.value === "all";
+    setFilter(view, "size", new Set([BLANK]));
+    view.wrap.scrollIntoView({ block: "center" });
+    view.wrap.focus({ preventScroll: true });
+  }
+
+  /** The colours that are typed by hand: a box per exception style of this order, and the list of these styles. */
+  function coloursPart(view) {
+    const { ui } = view.steps;
+    ui.colourCount = h("span", { className: "steps-count" });
+    ui.colourGrid = h("div", { className: "colour-grid" });
+    ui.colourNone = h("p", { className: "steps-sub" }, "No style of this order is an exception style: every colour is the style number.");
+    ui.listSummary = h("summary", {}, "Exception styles");
+    ui.listChips = h("div", { className: "exc-list" });
+    ui.listAdd = h("input", { type: "text", className: "input exc-input", maxlength: "40", autocomplete: "off", spellcheck: "false",
+      placeholder: "Style, e.g. 201WAAL", "aria-label": "Add an exception style" });
+    ui.listAdd.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!e.repeat) addException(view); }
+    });
+    ui.listButton = h("button", { type: "button", className: "btn", onclick: () => addException(view) }, "Add");
+    ui.listStatus = h("p", { className: "exc-status", role: "status" });
+    ui.colourGrid.addEventListener("input", (e) => {
+      const row = view.steps.styles[Number(e.target.dataset.k)];
+      if (row) setColour(view, row, e.target.value);
+    });
+    drawColours(view);
+    loadExceptions(view);
+    return h("div", { className: "steps-part" }, h("h3", {}, "Colours to type in", ui.colourCount), ui.colourNone, ui.colourGrid,
+      h("details", { className: "used" }, ui.listSummary,
+        h("p", { className: "steps-sub" }, "The colour of these styles is not the style number, so it is typed by hand. The list is "
+          + "kept on the server and counts for every Kontoor file."),
+        ui.listChips, h("div", { className: "exc-add" }, ui.listAdd, ui.listButton), ui.listStatus));
+  }
+
+  /** The boxes: one per exception style (and CRD) of this order. */
+  function drawColours(view) {
+    const { styles, ui } = view.steps;
+    const twice = new Set(styles.map((row) => row.s.style).filter((style, i, all) => all.indexOf(style) !== i));
+    ui.colourGrid.replaceChildren(...styles.flatMap((row, k) => {
+      if (!row.s.needs_colour) return [];
+      const codes = Array.isArray(row.s.colour_codes) ? row.s.colour_codes : [];
+      const about = [twice.has(row.s.style) ? `CRD ${row.s.delivery_date}` : "", codes.length ? `PO colour ${codes.join(", ")}` : ""]
+        .filter(Boolean).join(" · ");
+      return [h("label", { className: "colour-item" },
+        h("span", { className: "colour-style" }, row.s.style, about ? h("span", { className: "colour-about" }, about) : null),
+        h("input", { type: "text", className: "input colour-input", maxlength: "100", autocomplete: "off", spellcheck: "false",
+          placeholder: "Fabric / colour pattern", "data-k": k, value: row.s.colour || "" }))];
+    }));
+    updateColours(view);
+  }
+
+  function updateColours(view) {
+    const { styles, ui } = view.steps;
+    const wanted = styles.filter((row) => row.s.needs_colour).length;
+    const typed = typedColours(view);
+    ui.colourNone.hidden = wanted > 0;
+    ui.colourGrid.hidden = !wanted;
+    ui.colourCount.textContent = wanted ? `${nf.format(typed)} of ${nf.format(wanted)} typed` : "";
+    ui.colourCount.classList.toggle("is-done", wanted > 0 && typed === wanted);
+  }
+
+  /** The colour of a style, in its order lines too (null: not typed). */
+  function setColour(view, row, text) {
+    const colour = String(text || "").replace(/\s+/g, " ").trim() || null;
+    if (row.s.colour === colour) return;
+    row.s.colour = colour;
+    view.steps.edited = true;
+    for (const i of row.lines) view.orders[i].colour = colour;
+    view.version += 1;
+    view.search = null;                         // the filter box finds colours too
+    if (view.colFilters.has("colour") || view.query) {
+      applyFilter(view);
+    } else {
+      const cell = 1 + view.cols.findIndex((c) => c.key === "colour");
+      for (const i of row.lines) if (view.rowEls.has(i)) setCell(view.rowEls.get(i).children[cell], colour);
+    }
+    refreshJson(view);
+    updateColours(view);
+    updateEpicomsUi(view);
+    // an order that was sent before: its changes are counted again, once the typing stops
+    const ep = view.epicoms;
+    clearTimeout(view.steps.timer);
+    if (ep.sent || (ep.check && isObject(ep.check.previous))) {
+      view.steps.timer = setTimeout(() => { if (ep.state !== "sending") checkEpicoms(view); }, 700);
+    }
+  }
+
+  // ---- the list of exception styles (kept on the server)
+
+  const styleKey = (style) => String(style || "").replace(/\s+/g, "").toUpperCase();
+
+  async function loadExceptions(view) {
+    let res = null;
+    try { res = await getJson(API.kontoorExceptions); } catch (e) { res = null; }
+    if (state.view !== view) return;
+    if (res && res.ok && isObject(res.data) && Array.isArray(res.data.styles)) takeExceptions(view, res.data);
+    else {
+      view.steps.ui.listStatus.textContent = res && isObject(res.data) && isObject(res.data.error) ? String(res.data.error.message)
+        : "The list could not be loaded: the portal server did not answer.";
+      view.steps.ui.listButton.disabled = true;
+    }
+  }
+
+  function takeExceptions(view, data) {
+    const { ui } = view.steps;
+    view.steps.list = data.styles.map(String);
+    const known = view.steps.list.length;
+    const expected = Number(data.expected) || 0;
+    ui.listSummary.textContent = `Exception styles (${nf.format(known)}${expected > known ? ` of ${nf.format(expected)} known` : ""})`;
+    ui.listChips.replaceChildren(...view.steps.list.map((style) => h("span", { className: "exc-item" }, style,
+      h("button", { type: "button", className: "exc-remove", title: `Take ${style} out of the list`, "aria-label": `Take ${style} out of the list`,
+        onclick: () => removeException(view, style) }, "×"))));
+  }
+
+  /** Take a style out of the list. Asks first: the list counts for everybody, and a typed colour is lost. */
+  function removeException(view, style) {
+    const typed = view.steps.styles.filter((row) => styleKey(row.s.style) === styleKey(style) && row.s.needs_colour && row.s.colour)
+      .map((row) => `“${row.s.colour}”`);
+    if (!window.confirm(`Take ${style} out of the exception styles? Its colour is then the style number, in every Kontoor file read `
+      + `from now on.${typed.length ? ` The colour typed for it here (${typed.join(", ")}) is lost.` : ""}`)) return;
+    saveExceptions(view, (list) => list.filter((other) => styleKey(other) !== styleKey(style)),
+      `${style} is out of the list: its colour is the style number.`);
+  }
+
+  function addException(view) {
+    const { list, ui } = view.steps;
+    const style = styleKey(ui.listAdd.value).replace(/^10(?=.)/, "");           // as the server keeps it: without the "10"
+    if (!list || !style) { ui.listAdd.focus(); return; }
+    if (list.some((other) => styleKey(other) === style)) { ui.listStatus.textContent = `${style} is in the list already.`; return; }
+    saveExceptions(view, (now) => [...now, style], `${style} is in the list: type its colour.`);
+  }
+
+  /** Change the list on the server: ``change`` gives the new list from the one kept there now (somebody else may have
+      changed it since it was loaded). The styles of this order follow: one that is new in the list needs a colour, one that
+      left it has its style number as colour. */
+  async function saveExceptions(view, change, message) {
+    const { steps } = view;
+    if (steps.listBusy) return;
+    steps.listBusy = true;
+    let now = null;
+    try { now = await getJson(API.kontoorExceptions); } catch (e) { now = null; }
+    const res = now && now.ok && isObject(now.data) && Array.isArray(now.data.styles)
+      ? await postJson(API.kontoorExceptions, { styles: change(now.data.styles.map(String)) }, FETCH_TIMEOUT_MS)
+      : { ok: false, error: { message: "The list was not changed: the portal server did not answer. Try again." } };
+    steps.listBusy = false;
+    if (state.view !== view) return;
+    if (!res.ok || !isObject(res.data) || !Array.isArray(res.data.styles)) {
+      steps.ui.listStatus.textContent = res.error ? res.error.message : "The answer of the portal server could not be read.";
+      return;
+    }
+    takeExceptions(view, res.data);
+    const listed = new Set(steps.list.map(styleKey));
+    let here = false;
+    for (const row of steps.styles) {
+      const needs = listed.has(styleKey(row.s.style));
+      if (needs === Boolean(row.s.needs_colour)) continue;
+      here = true;
+      row.s.needs_colour = needs;
+      setColour(view, row, needs ? null : row.s.style);
+    }
+    steps.ui.listAdd.value = "";
+    steps.ui.listStatus.textContent = here ? message : message.replace(/:.*$/, " (it is not in this order).");
+    drawColours(view);
+  }
+
+  // ---- what differs from the master, and the POs that were not used
+
+  const stepsTable = (heads, rows) => h("div", { className: "steps-wrap" }, h("table", { className: "steps-table" },
+    h("thead", {}, h("tr", {}, heads.map(([label, num]) => h("th", { scope: "col", className: num ? "num" : null }, label)))),
+    h("tbody", {}, rows.map((cells) => h("tr", {}, cells.map((value, k) => h("td", { className: heads[k][1] ? "num" : null }, value)))))));
+
+  function masterPart(view) {
+    const rows = view.steps.styles.map((row) => row.s).filter((s) => Number(s.sizes) > 0 && s.difference);
+    if (!rows.length) return null;
+    return h("div", { className: "steps-part" }, h("h3", {}, "Different from the master",
+      h("span", { className: "steps-count" }, plural(rows.length, "style", "styles"))),
+    h("p", { className: "steps-sub" }, "The PO quantities are used. A difference is normal; look at it all the same."),
+    stepsTable([["Style"], ["CRD"], ["Master", true], ["POs", true], ["Difference", true]], rows.map((s) => [s.style, s.delivery_date,
+      fmtValue(s.master_quantity), fmtValue(s.quantity), h("strong", {}, fmtDiff(s.difference))])));
+  }
+
+  function notUsedPart(report) {
+    const items = (Array.isArray(report.not_used) ? report.not_used : []).filter(isObject);
+    if (!items.length) return null;
+    const done = items.filter((item) => item.reason === "OTHER_ORDER").length;       // (in the order of another month already)
+    return h("div", { className: "steps-part" }, h("h3", {}, "POs not used",
+      h("span", { className: `steps-count${done < items.length ? " is-warn" : ""}` }, done < items.length
+        ? `${nf.format(items.length - done)} to check by hand` : "nothing to do")),
+    stepsTable([["PO"], ["Style"], ["CRD"], ["Units", true], ["Why"]], items.slice(0, MAX_PROBLEMS).map((item) => [fmtValue(item.po),
+      fmtValue(item.style), fmtValue(item.delivery_date), fmtValue(item.quantity), h("span", { className: "steps-why" }, fmtValue(item.message))])),
+    items.length > MAX_PROBLEMS ? h("p", { className: "steps-sub" }, `${nf.format(items.length - MAX_PROBLEMS)} more: see the JSON`) : null);
+  }
+
   // ---------------------------------------------------------------- Epicoms: send, versions and changes
   // "Send to Epicoms" sends the page's JSON (the order lines with their file numbers; a PASS result only). An order sent
   // before is a new version when it is uploaded again: the server knows it by the customer and the styles and orders
@@ -2790,9 +3142,14 @@
   // the tab "Changes" lists what differs from the version sent last (a quantity changed, a line added or removed), and
   // the lines that are the same as then get back the file numbers they had (Walmart: their delivery dates too).
   // Epicoms itself is not connected yet ("Test mode"): the server keeps what is sent. POST /api/epicoms/check, /send.
+  // Kontoor: the server says on top of which version the file was read (based_on); when another one was sent since, the
+  // file must be read again (Run again). A style that got its sizes, or another colour, is one change.
 
   const CHANGE_KINDS = [["changed", "Quantity changed"], ["added", "Added"], ["removed", "Removed"]];
-  const CHANGE_LABELS = { __proto__: null, changed: "Changed", added: "Added", removed: "Removed" };
+  const STEP_KINDS = [["sized", "Sizes filled in"], ["coloured", "Colour changed"]];      // Kontoor: these too
+  const CHANGE_LABELS = { __proto__: null, changed: "Changed", added: "Added", removed: "Removed", sized: "Sizes filled in",
+    coloured: "Colour changed" };
+  const changeCount = (s) => (s.changed || 0) + (s.added || 0) + (s.removed || 0) + (s.sized || 0) + (s.coloured || 0);
   const whenFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit",
     minute: "2-digit" });
   const fmtWhen = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? whenFmt.format(t) : String(iso || "—"); };
@@ -2839,7 +3196,10 @@
     ui.info = h("p", { className: "ep-info" });
     ui.chips = h("div", { className: "ep-chips", hidden: true });
     ui.status = h("p", { className: "ep-status", role: "status" });
-    ui.recheck = h("button", { type: "button", className: "btn", hidden: true, onclick: () => checkEpicoms(view) }, "Check again");
+    ui.recheck = h("button", { type: "button", className: "btn", hidden: true, onclick: () => {
+      if (!(view.steps && ep.conflict)) checkEpicoms(view);
+      else if (!state.busy && confirmDiscard()) run();            // (Kontoor) read again, on top of the version sent last
+    } }, "Check again");
     ui.send = h("button", { type: "button", className: "btn btn-primary ep-send", disabled: true, onkeydown: noRepeat,
       onclick: (e) => { if (e.detail < 2) sendToEpicoms(view); } }, "Send to Epicoms");
     ui.note = h("p", { className: "ep-note", hidden: true }, "Test mode: Epicoms is not connected yet, so what is sent is "
@@ -2862,7 +3222,8 @@
     updateEpicomsUi(view);
     const report = exportReport(view);
     const res = await postJson(API.epicomsCheck, { customer: report.customer, account: report.account ?? null,
-      orders: report.orders }, EPICOMS_TIMEOUT_MS);
+      orders: report.orders, ...(view.steps ? { based_on: report.based_on, tab: report.tab, title: report.title } : {}) },
+    EPICOMS_TIMEOUT_MS);
     if (state.view !== view || ticket !== ep.ticket) return;
     if (res.ok && isObject(res.data) && Number.isInteger(res.data.version) && res.data.version >= 1) {
       Object.assign(ep, { state: "ready", check: res.data, sent: null });
@@ -2870,6 +3231,7 @@
     } else {
       ep.state = "error";
       ep.error = res.error || { code: "UNEXPECTED_RESPONSE", message: "The answer of the portal server could not be read.", hint: "" };
+      ep.conflict = res.status === 409;
     }
     updateEpicomsUi(view);
   }
@@ -2882,11 +3244,14 @@
     ep.lineChange = new Map();
     for (const c of ep.changes) {
       for (const i of Array.isArray(c.lines) ? c.lines : []) {
-        if (Number.isInteger(i) && i >= 0 && i < view.orders.length) ep.lineChange.set(i, c);
+        if (!Number.isInteger(i) || i < 0 || i >= view.orders.length) continue;
+        if (c.change !== "coloured" || !ep.lineChange.has(i)) ep.lineChange.set(i, c);      // (its sizes say more)
       }
     }
     ep.changesFilled = -1;
-    if (isObject(data.previous)) carryOver(view, data.carry, data.previous.version);
+    // (Kontoor checks again when a colour is typed: a file number that was taken off since then is not given back)
+    if (isObject(data.previous) && !(view.steps && view.steps.carried)) carryOver(view, data.carry, data.previous.version);
+    if (view.steps) view.steps.carried = true;
     for (const [i, tr] of view.rowEls) markRow(view, tr, i);
     updateChangesTab(view);
   }
@@ -2914,7 +3279,7 @@
     if (!files && !dates) return;
     const what = [files ? `the file numbers of ${plural(files, "line", "lines")}` : "",
       dates ? `the delivery dates of ${plural(dates, "line", "lines")}` : ""].filter(Boolean).join(" and ");
-    changedFileNumbers(view, `Given back from version ${version}: ${what} (the same lines as then).`, false);
+    changedFileNumbers(view, `Given back from version ${version}: ${what} (the same ${view.steps ? "styles" : "lines"} as then).`, false);
     if (clean) view.savedVersion = view.version;
   }
 
@@ -2922,8 +3287,8 @@
   function markRow(view, tr, index) {
     const ep = view.epicoms;
     const c = ep.lineChange.get(index);
-    tr.classList.toggle("is-changed", Boolean(c && c.change === "changed"));
-    tr.classList.toggle("is-added", Boolean(c && c.change === "added"));
+    tr.classList.toggle("is-changed", Boolean(c && (c.change === "changed" || c.change === "coloured")));
+    tr.classList.toggle("is-added", Boolean(c && (c.change === "added" || c.change === "sized")));
     const cell = tr.firstChild;
     if (!c) {
       cell.removeAttribute("title");
@@ -2931,6 +3296,9 @@
     }
     const v = ep.check && isObject(ep.check.previous) ? ep.check.previous.version : "";
     cell.title = c.change === "added" ? `Added since version ${v}`
+      : c.change === "sized" ? `Sizes filled in since version ${v}: the style had ${fmtValue(c.quantity_before)} without sizes, `
+        + `now ${fmtValue(c.quantity_after)}`
+      : c.change === "coloured" ? `Colour changed since version ${v}: ${fmtValue(c.colour_before)} → ${fmtValue(c.colour_after)}`
       : `Quantity changed since version ${v}: ${fmtValue(c.quantity_before)} → ${fmtValue(c.quantity_after)}`;
   }
 
@@ -2964,10 +3332,12 @@
     ui.chips.hidden = !s;
     if (s) {
       const chip = (kind, text) => h("span", { className: `chg chg-${kind}` }, text);
-      const any = (s.changed || 0) + (s.added || 0) + (s.removed || 0);
+      const any = changeCount(s);
       // (replaceChildren neither flattens a list nor skips null: both are written as text)
       ui.chips.replaceChildren(...[h("span", { className: "ep-chips-label" }, `Since version ${previous.version}:`),
-        ...(any ? [s.changed ? chip("changed", `${nf.format(s.changed)} quantity changed`) : null,
+        ...(any ? [s.sized ? chip("sized", `${plural(s.sized, "style", "styles")} got sizes`) : null,
+          s.coloured ? chip("coloured", `${plural(s.coloured, "colour", "colours")} changed`) : null,
+          s.changed ? chip("changed", `${nf.format(s.changed)} quantity changed`) : null,
           s.added ? chip("added", `${nf.format(s.added)} added`) : null,
           s.removed ? chip("removed", `${nf.format(s.removed)} removed`) : null] : [chip("same", "No changes")]),
         h("span", { className: "ep-units" }, `Units ${fmtValue(s.quantity_before)} → ${fmtValue(s.quantity_after)}`
@@ -2984,13 +3354,14 @@
     const why = !view.orders.length ? "There are no order lines to send."
       : !pass ? "Only a PASS result can be sent to Epicoms."
         : ep.state === "checking" ? "Checking first whether this order was sent before…"
-          : !data || ep.state === "error" || ep.conflict ? "Press Check again first." : "";
+          : !data || ep.state === "error" || ep.conflict ? `Press ${view.steps && ep.conflict ? "Run" : "Check"} again first.` : "";
     ui.send.disabled = Boolean(why) || ep.state === "checking" || ep.state === "sending" || sentNow;
     ui.send.textContent = ep.state === "sending" ? "Sending…" : sentNow ? "Sent ✓"
       : ep.sent ? `Send again (version ${target})` : "Send to Epicoms";
     ui.send.title = why || (sentNow ? `Sent as version ${ep.sent.version}`
       : `Send the ${plural(view.orders.length, "order line", "order lines")} to Epicoms as version ${target}`);
     ui.recheck.hidden = !(ep.state === "error" || ep.conflict);
+    ui.recheck.textContent = view.steps && ep.conflict ? "Run again" : "Check again";
 
     ui.status.className = "ep-status";
     const problem = ep.state === "error" ? ep.error : ep.sendError;
@@ -3003,7 +3374,7 @@
     } else if (ep.sent) {
       ui.status.classList.add(sentNow ? "is-done" : "is-warn");
       ui.status.textContent = `Sent to Epicoms as version ${ep.sent.version} on ${fmtWhen(ep.sent.sent_at)} (${ep.sent.so_id}).`
-        + (sentNow ? "" : ` The file numbers were changed after that: Send again sends them as version ${target}.`);
+        + (sentNow ? "" : ` The file numbers${view.steps ? " or colours" : ""} were changed after that: Send again sends them as version ${target}.`);
     } else if (!pass && view.orders.length) {
       ui.status.classList.add("is-warn");
       ui.status.textContent = "Only a PASS result can be sent to Epicoms: check the problems above.";
@@ -3033,7 +3404,9 @@
     }
     if (missing) asks.push(`${plural(missing, "line has", "lines have")} no file number yet.`);
     if (noDate) asks.push(`${plural(noDate, "line has", "lines have")} no delivery date yet.`);
-    if (!ep.sent && isObject(ep.check.previous) && isObject(s) && !(s.changed || s.added || s.removed)) {
+    const colours = view.steps ? view.steps.styles.filter((row) => row.s.needs_colour && !row.s.colour).length : 0;
+    if (colours) asks.push(`${plural(colours, "style has", "styles have")} no colour yet (“Colours to type in”).`);
+    if (!ep.sent && isObject(ep.check.previous) && isObject(s) && !changeCount(s)) {
       asks.push(`Nothing changed since version ${ep.check.previous.version}.`);
     }
     if (asks.length && !window.confirm(`${asks.join(" ")}\n\nSend to Epicoms as version ${target.version} anyway?`)) return;
@@ -3047,6 +3420,11 @@
     ep.state = "ready";
     if (res.ok && isObject(res.data) && res.data.status === "SENT" && Number.isInteger(res.data.version)) {
       ep.sent = { ...res.data, atVersion };
+      if (view.steps) {                                // what is sent next (Send again) is on top of this version
+        view.report.based_on = { so_id: res.data.so_id, version: res.data.version };
+        view.jsonVersion = -1;
+        refreshJson(view);
+      }
       if (view.version === atVersion) view.savedVersion = atVersion;   // sent: nothing is lost when the page is left
     } else {
       ep.sendError = res.error || { code: "UNEXPECTED_RESPONSE", message: "The answer of the portal server could not be read.", hint: "" };
@@ -3112,9 +3490,10 @@
       + `${previous.file ? ` (${previous.file})` : ""}: ${plural(s.lines_before || 0, "line", "lines")} then, `
       + `${plural(s.lines_after || 0, "line", "lines")} now, ${nf.format(s.unchanged || 0)} of them the same.`;
     const counts = { all: ep.changes.length };
-    for (const [kind] of CHANGE_KINDS) counts[kind] = ep.changes.filter((c) => c.change === kind).length;
+    const kinds = view.steps ? [...STEP_KINDS, ...CHANGE_KINDS] : CHANGE_KINDS;
+    for (const [kind] of kinds) counts[kind] = ep.changes.filter((c) => c.change === kind).length;
     if (!counts[ep.changesFilter]) ep.changesFilter = "all";
-    ui.changesSeg.replaceChildren(...[["all", "All changes"], ...CHANGE_KINDS].map(([value, label]) =>
+    ui.changesSeg.replaceChildren(...[["all", "All changes"], ...kinds].map(([value, label]) =>
       h("label", { className: "seg-option" },
         h("input", { type: "radio", name: "show-changes", value, checked: value === ep.changesFilter }),
         h("span", {}, `${label} (${nf.format(counts[value])})`))));
@@ -3158,7 +3537,13 @@
     const key = isObject(c.key) ? c.key : {};
     const tr = h("tr", { className: `chg-row-${c.change}` },
       h("td", {}, h("span", { className: `chg chg-${c.change}` }, CHANGE_LABELS[c.change])));
-    for (const col of ep.changeCols) setCell(tr.appendChild(document.createElement("td")), cellText(col, key));
+    for (const col of ep.changeCols) {
+      // Kontoor: a style that got its sizes is one row ("8 sizes"), and so is one with another colour ("— → NAVY PLAID")
+      const text = c.change === "sized" && col.key === "size" ? plural((c.lines || []).length, "size", "sizes")
+        : c.change === "coloured" && col.key === "colour" ? `${fmtValue(c.colour_before)} → ${fmtValue(c.colour_after)}`
+          : cellText(col, key);
+      setCell(tr.appendChild(document.createElement("td")), text);
+    }
     const diff = typeof c.difference === "number" ? c.difference : 0;
     tr.append(h("td", { className: "num" }, c.change === "added" ? h("span", { className: "none" }, "—") : fmtValue(c.quantity_before)),
       h("td", { className: "num" }, c.change === "removed" ? h("span", { className: "none" }, "—") : fmtValue(c.quantity_after)),
@@ -3224,6 +3609,13 @@
       view.jsonVersion = view.version;
     }
     return view.jsonText;
+  }
+
+  /** The JSON changed while its tab may be open (Kontoor's colours are typed above the tabs). */
+  function refreshJson(view) {
+    view.shownVersion = -1;
+    const tabs = view.ui.tabList;
+    if (tabs && tabs.children[view.ui.tabIndex.json].getAttribute("aria-selected") === "true") fillJson(view);
   }
 
   /** Fill the <pre> when the JSON tab is opened (again after the file numbers changed), in blocks of
@@ -3735,6 +4127,11 @@
       const customer = selectedCustomer();
       if (customer) state.accounts.set(customer, selectedAccount());
       if (state.files.length && !state.busy) run();
+    });
+    els.tabOptions.addEventListener("change", (e) => {
+      if (state.busy || !confirmDiscard()) { updateTabUi(); return; }       // cancelled: the month on screen stays chosen
+      state.tab.chosen = e.target.value;
+      run();
     });
     els.styleInput.addEventListener("input", () => { state.styleTyped = styleWaiting() !== ""; updateStyleUi(); });
     els.styleInput.addEventListener("keydown", (e) => {

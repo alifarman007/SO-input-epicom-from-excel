@@ -1,5 +1,5 @@
 """The customers, the Amazon master data cache, and run(customer, data, name[, data2, name2, size_ratio, account,
-style]) -> report."""
+style, tab]) -> report."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+import academy_so
 import dockers_so
 import dunnes_so
 import kiabi_so
+import kontoor_so
 import next_so
 import quince_so
 import so_builder
@@ -24,6 +26,9 @@ from so_builder.master import master_files
 
 from .detect import FORMAT_NAMES, Detection
 from .errors import PortalError, busy, is_error
+
+if TYPE_CHECKING:
+    from .kontoor import KontoorOrders
 
 log = logging.getLogger("so_portal")
 
@@ -49,6 +54,9 @@ class Customer:
     # a customer whose file does not have the style number (Kiabi): the page asks for it next to the upload; sent in
     # the field 'style'
     needs_style: bool = False
+    # a customer whose order comes in two steps (Kontoor): the master file first (the month tab is sent in the field
+    # 'tab'), every size null; then the PO files, which fill in the sizes of the version sent last (see kontoor.py)
+    two_steps: bool = False
 
     def info(self) -> dict[str, Any]:
         """The entry in GET /api/customers."""
@@ -56,7 +64,8 @@ class Customer:
                 "extensions": list(self.extensions), "extra_fields": list(self.extra_fields),
                 "ratio_sizes": list(self.ratio_sizes) or None,
                 "accounts": [{"id": i, "name": n} for i, n in self.accounts] or None,
-                "accounts_coming": list(self.accounts_coming) or None, "needs_style": self.needs_style}
+                "accounts_coming": list(self.accounts_coming) or None, "needs_style": self.needs_style,
+                "two_steps": self.two_steps}
 
 
 CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
@@ -84,6 +93,12 @@ CUSTOMERS: dict[str, Customer] = {customer.id: customer for customer in (
     Customer("next", "Next", "Contract Confirmation Report", "a Next Contract Confirmation Report",
              (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}), ("po", "type", "delivery_no", "item_option"),
              f"next-so {next_so.__version__}"),
+    Customer("academy", "Academy", "Order Commit file (sheet 'Complex Pack Item Details')",
+             "an Academy Order Commit file", (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}), ("po",),
+             f"academy-so {academy_so.__version__}"),
+    Customer("kontoor", "Kontoor", "Master file (choose its month tab), then the PO files with the sizes",
+             "a Kontoor master file or PO file", (".xlsx", ".xlsm", ".xls"), frozenset({"xlsx", "xls"}),
+             ("po", "master_style", "size_group"), f"kontoor-so {kontoor_so.__version__}", two_steps=True),
 )}
 READ_AS = {"xlsx": ".xlsx", "xls": ".xls", "xlsb": ".xlsb", "ods": ".ods"}
 CHOICES = ("auto", *CUSTOMERS)
@@ -227,6 +242,18 @@ def _style_error(exc: kiabi_so.StyleError) -> PortalError:
     return PortalError("BAD_REQUEST", f"style: {exc}", 400, "Send the style number of the file, e.g. FKS27SDBROD.")
 
 
+def parse_tab(customer: Customer, value: str | None) -> str | None:
+    """The month tab sent in the field 'tab'; None when none was sent (a master file with several tabs then gives
+    TAB_MISSING, with the tabs to choose from). Only for a customer whose file has a tab per month (Kontoor);
+    BAD_REQUEST for any other customer."""
+    if value is None or not value.strip():
+        return None
+    if not customer.two_steps:
+        raise PortalError("BAD_REQUEST", f"{customer.name} files have no month tabs, so the field 'tab' is not used for "
+                                         "them; it is for Kontoor only.", 400, "Send the order file without tab.")
+    return value.strip()
+
+
 def _both_hint(customer: Customer) -> str:
     return (f"Choose both {customer.name} files ({_label(customer.file)} and {_label(customer.file2 or '')}) and "
             "upload them together.")
@@ -324,8 +351,9 @@ def _stat(path: Path) -> tuple[int, int]:
 class Registry:
     """Runs the customer extractors and holds the Amazon master data cache."""
 
-    def __init__(self, amazon_master: Path) -> None:
+    def __init__(self, amazon_master: Path, kontoor: KontoorOrders | None = None) -> None:
         self.master = MasterCache(amazon_master)
+        self.kontoor = kontoor          # its files are read on top of what was sent to Epicoms before
 
     def health(self) -> dict[str, dict[str, Any]]:
         """Per customer: ready, tool, error (Amazon also: master). (Re)loads the master if needed."""
@@ -340,13 +368,14 @@ class Registry:
 
     def run(self, customer_id: str, data: bytes, name: str, data2: bytes | None = None,
             name2: str | None = None, size_ratio: dict[str, Any] | None = None,
-            account: str | None = None, style: str | None = None) -> dict[str, Any]:
+            account: str | None = None, style: str | None = None, tab: str | None = None) -> dict[str, Any]:
         """The extractor's report (unchanged). Blocking: call it in a worker thread.
 
         ``data2`` / ``name2``: the second file of a two-file customer (Uniqlo). ``size_ratio``: the size
         ratio of a customer whose file has no sizes (Quince; see parse_size_ratio). ``account``: the account of
         a customer with accounts (Dockers; see parse_account). ``style``: the style number of the file of a customer
         whose file does not have it (Kiabi; see parse_style); None: the one in the file name, else STYLE_MISSING.
+        ``tab``: the month tab of Kontoor's master file (see parse_tab); None: TAB_MISSING when it has several.
         InputFileError -> INVALID_FILE, MasterDataError -> MASTER_DATA_ERROR; any other exception is
         raised as is (the caller turns it into INTERNAL_ERROR).
         """
@@ -369,6 +398,10 @@ class Registry:
                 return dockers_so.extract_orders(data, name=name, account=account)
             if customer_id == "kiabi":
                 return kiabi_so.extract_orders(data, name=name, style=style)
+            if customer_id == "academy":
+                return academy_so.extract_orders(data, name=name)
+            if customer_id == "kontoor":
+                return self.kontoor.extract(data, name, tab)
             if customer_id == "next":           # in a process of its own: nothing in the file can stop the portal
                 return next_so.isolated.extract_orders(data, name=name)
             return walmart_so.extract_orders(data, name=name)
@@ -380,6 +413,10 @@ class Registry:
             error = _style_error(exc)
             error.customer, error.file = customer_id, shown
             raise error from exc
+        except kontoor_so.TabError as exc:          # (first: it is a KontoorError)
+            raise PortalError("TAB_MISSING", str(exc), 400, "Choose the month (API: the field 'tab', with the name of the "
+                                                            "tab), then read the file again.", customer=customer_id,
+                              file=shown, tabs=exc.tabs) from exc
         except quince_so.SizeRatioError as exc:     # (checked before, in parse_size_ratio)
             raise PortalError("BAD_REQUEST", f"size_ratio: {exc}", 400, RATIO_HINT, customer=customer_id,
                               file=shown) from exc
@@ -390,7 +427,7 @@ class Registry:
                               file=name) from exc
         except (so_builder.SOBuilderError, dunnes_so.DunnesError, walmart_so.WalmartError,
                 uniqlo_so.UniqloError, quince_so.QuinceError, dockers_so.DockersError, kiabi_so.KiabiError,
-                next_so.NextError) as exc:
+                next_so.NextError, academy_so.AcademyError, kontoor_so.KontoorError) as exc:
             hint = (f"Check that the two files are the {customer.name} {_label(customer.file)} and "
                     f"{_label(customer.file2)}." if customer.file2 else f"Check that this is {customer.kind}.")
             if isinstance(exc, next_so.UnreadableFile):        # (a sheet too big or odd to read: not a wrong file)

@@ -14,4 +14,6 @@ openpyxl==3.1.5
 -e ../dockers
 -e ../kiabi
 -e ../next
+-e ../academy
+-e ../kontoor
 -e .

@@ -186,9 +186,14 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .field:disabled .seg { opacity: .55; }
 .field:disabled .seg-option input { cursor: not-allowed; }
 /* the customers by division: no box, the division's name on a line above its customers.
-   All blues: Div 1 navy, Div 2 the brand blue, Div 3 a lighter azure. */
-.divs { display: flex; flex-wrap: wrap; align-items: stretch; gap: 14px 28px; }
-.div-group { --div: var(--blue); --div-2: #3d8bfd; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+   All blues: Div 1 navy, Div 2 the brand blue, Div 3 a lighter azure.
+   One row at any screen width or Windows display scaling: nothing wraps. As the upload card gets narrower the
+   chips get tighter (@container below), then lose their letter, then the longest names shorten (…, full name on
+   hover). Only a phone-width card puts the divisions under one another. */
+.upload { container: upload / inline-size; }
+.divs { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0 28px; }
+.div-group { --div: var(--blue); --div-2: #3d8bfd; display: flex; flex: 0 1 auto; flex-direction: column; gap: 10px;
+  min-width: 0; }
 .div-group.d1 { --div: #1d306d; --div-2: #3552a8; }
 .div-group.d2 { --div: #0056b3; --div-2: #2f86e6; }
 .div-group.d3 { --div: #1e78d6; --div-2: #5aaaf5; }
@@ -201,8 +206,9 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
   font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .div-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .85); }
 
-.cust-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.cust { position: relative; display: block; }
+.cust-list { display: flex; flex-wrap: nowrap; gap: 8px; min-width: 0; }
+.cust { position: relative; display: block; flex: 0 1 auto; min-width: 0; }
+.cust-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cust input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .cust-face { display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 7px; border-radius: 12px;
   background: var(--surface); color: color-mix(in srgb, var(--ink) 78%, transparent);
@@ -226,6 +232,31 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .field:disabled .div-group { opacity: .55; }
 .field:disabled .cust input { cursor: not-allowed; }
 .field:disabled .cust input:hover + .cust-face { transform: none; }
+/* the widths at which ten customers stop fitting (they need 1184, 1009, 761 and 652px): with one more customer, check
+   that no name is cut */
+@container upload (max-width: 1200px) {
+  .divs { gap: 0 16px; }
+  .cust-list { gap: 6px; }
+  .cust-face { gap: 7px; padding: 6px 11px 6px 6px; font-size: 13px; }
+  .cust-mono { width: 22px; height: 22px; border-radius: 7px; font-size: 11px; }
+}
+@container upload (max-width: 1024px) {
+  .divs { gap: 0 12px; }
+  .cust-face { padding: 6px 11px; }
+  .cust-mono { display: none; }
+}
+@container upload (max-width: 776px) {
+  .divs { gap: 0 10px; }
+  .cust-list { gap: 4px; }
+  .cust-face { padding: 6px 7px; font-size: 12.5px; }
+}
+@container upload (max-width: 668px) {
+  .divs { flex-wrap: wrap; gap: 14px; }
+  .div-group { flex: 1 1 100%; }
+  .cust-list { flex-wrap: wrap; }
+  .cust { flex: 1 1 120px; }
+  .cust-face { justify-content: center; }
+}
 .accounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
 .coming { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.3; letter-spacing: .02em; }
 .field:disabled .coming { opacity: .55; }   /* the account options are a .seg: dimmed by the rule above */
@@ -460,6 +491,9 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .chg-changed { --tone: var(--warn); --tone-bg: var(--warn-bg); --tone-line: var(--warn-line); }
 .chg-added { --tone: var(--pass); --tone-bg: var(--pass-bg); --tone-line: var(--pass-line); }
 .chg-removed { --tone: var(--error); --tone-bg: var(--error-bg); --tone-line: var(--error-line); }
+/* Kontoor: a style that got its sizes, or another colour */
+.chg-sized { --tone: var(--blue); --tone-bg: var(--blue-tint); --tone-line: #b9d4ee; }
+.chg-coloured { --tone: var(--warn); --tone-bg: var(--warn-bg); --tone-line: var(--warn-line); }
 .ep-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
   margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 .ep-status { flex: 1 1 320px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -478,6 +512,43 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
 .grid .diff { font-weight: 600; }
 .grid .diff-up { color: var(--pass); }
 .grid .diff-down { color: var(--error); }
+
+/* ---- Kontoor: the month tabs under the file; the card of an order in two steps (progress, colours, lists) */
+.months { margin: 16px 0 0; }
+.months .seg-option span { padding: 7px 16px; }
+.months strong { display: block; font-weight: 600; }
+.months small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.steps { margin-top: 14px; padding: 18px 20px; }
+.steps-part + .steps-part { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.steps h2 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.steps h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.steps-sub { max-width: 860px; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.steps-count { margin-left: 10px; color: var(--muted); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.steps-count.is-done { color: var(--pass); font-weight: 600; }
+.steps-count.is-warn { color: var(--warn); font-weight: 500; }
+.colour-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 14px; margin-top: 12px; }
+.colour-item { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; min-width: 0; }
+.colour-style { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font: 500 13px/18px var(--mono); }
+.colour-about { color: var(--muted); font: 400 12px/18px var(--sans); }
+.colour-input { width: 100%; }
+.exc-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.exc-item { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line);
+  border-radius: 999px; font: 12.5px/20px var(--mono); }
+.exc-remove { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none;
+  color: var(--muted); font: 15px/1 var(--sans); cursor: pointer; }
+.exc-remove:hover { background: var(--error-bg); color: var(--error); }
+.exc-add { display: flex; gap: 8px; margin-top: 10px; }
+.exc-input { flex: 0 1 220px; font-family: var(--mono); }
+.exc-status { margin-top: 8px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.exc-status:empty { display: none; }
+.steps-wrap { margin-top: 10px; overflow-x: auto; }
+.steps-table { border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.steps-table :is(th, td) { padding: 6px 24px 6px 0; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: baseline;
+  white-space: nowrap; }
+.steps-table th { padding-top: 0; border-bottom-color: var(--line); color: var(--muted); font-weight: 500; }
+.steps-table .num { text-align: right; }
+.steps-table tbody tr:last-child td { border-bottom: 0; }
+.steps-why { display: block; min-width: 260px; max-width: 620px; white-space: normal; }
 
 /* ---- Quince: the size ratio card (a box per size for each style, the Total must be 100%) */
 /* Calculate: the result stays on screen while it is made again, greyed out (after a moment: a quick answer does not
@@ -686,8 +757,6 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02
   /* the account options keep their own width (one option, Liverpool, is not a third of a full-width track) */
   .accounts .seg { display: inline-flex; width: auto; }
   .accounts .seg-option span { padding: 5px 12px; }
-  .div-group { flex: 1 1 100%; }
-  .cust { flex: 1 1 140px; }
   .assign { padding: 14px 16px; }
   .buyer, .pick { flex: 1 1 100%; }
   .buyer-input { flex: 1 1 auto; width: auto; }

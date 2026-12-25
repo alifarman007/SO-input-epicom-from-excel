@@ -66,7 +66,7 @@ def test_health_entry(client):
 
 def test_invalid_customer_lists_next(client):
     body = error_of(upload(client, sample(NEXT_FILE), customer="Tesco"), 400, "INVALID_CUSTOMER")
-    assert body["error"]["message"].endswith("kiabi, next.")
+    assert body["error"]["message"].endswith("kiabi, next, academy, kontoor.")
 
 
 # --- whose file it is ---------------------------------------------------------------------------

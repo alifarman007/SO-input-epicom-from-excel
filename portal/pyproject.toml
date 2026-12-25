@@ -5,11 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "so-portal"
 dynamic = ["version"]
-description = "Web page + HTTP API: a customer order Excel file (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next) -> order lines JSON"
+description = "Web page + HTTP API: a customer order Excel file (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next, Academy, Kontoor) -> order lines JSON"
 readme = "README.md"
 requires-python = ">=3.11"
-# The eight extractors (so-builder, dunnes-so, walmart-so, uniqlo-so, quince-so, dockers-so, kiabi-so, next-so) are local packages, not on
-# PyPI: requirements.txt installs them from ../amazon, ../dunnes, ../walmart, ../uniqlo, ../quince, ../dockers, ../kiabi and ../next.
+# The ten extractors (so-builder, dunnes-so, walmart-so, uniqlo-so, quince-so, dockers-so, kiabi-so, next-so, academy-so, kontoor-so)
+# are local packages, not on PyPI: requirements.txt installs them from ../amazon, ../dunnes, ../walmart, ../uniqlo, ../quince,
+# ../dockers, ../kiabi, ../next, ../academy and ../kontoor.
 dependencies = [
     "fastapi>=0.166",
     "uvicorn>=0.30",

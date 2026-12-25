@@ -1,5 +1,6 @@
 """What the uploaded bytes are (sniffed from the content, not the name), and whose file it is (from
-the sheet names, which is fast; Kiabi's and Next's sheets have no name of their own, so there the headings decide)."""
+the sheet names, which is fast; Kiabi's, Kontoor's and Next's sheets have no name of their own, so there the headings
+decide)."""
 
 from __future__ import annotations
 
@@ -7,8 +8,10 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass
+from typing import Callable
 
 import kiabi_so
+import kontoor_so
 import next_so
 from python_calamine import CalamineWorkbook
 
@@ -148,6 +151,8 @@ AMAZON_SHEETS = ("vendor central excel output", "vendor central feedback")
 # extractor reads, next to Yarn / Fabric / Trim) and the Finished Goods Order List ("ExcelOut(PO)" + "ExcelOut(DO)")
 UNIQLO_SHEETS = ("excelout(color)", "excelout(po)")
 UNIQLO_MORE = ("excelout(yarn)", "excelout(fabric)", "excelout(trim)", "excelout(do)")
+# Academy's PO export: the sheet the extractor reads (its other sheet, "Pivot", is the merchandiser's own)
+ACADEMY_SHEET = "complex pack item details"
 # the Quince forecast export ("Detail Export"): a sheet "Detail". The name is common, so it counts only when no other
 # customer matches (another customer's file with an extra "Detail" sheet stays that customer's)
 QUINCE_SHEET = "detail"
@@ -157,6 +162,10 @@ DOCKERS_SHEET = "epic"
 # Kiabi's export has one sheet, named "Sheet" as in many exports: only its headings tell that it is Kiabi's
 KIABI_SHEET = "sheet"
 KIABI_MAX_BYTES = 5 * 1024 * 1024     # (they are some 30 KB) a bigger workbook is not opened to look for them
+# Kontoor: the master file has a tab per month ("Oct Buy"), its PO files a tab per PO ("Sheet1", "Sheet2", ...). Those
+# names are common, so the headings and labels decide; they are looked for when no customer matches, or a weak one
+KONTOOR_SHEETS = re.compile(r".*\bbuy\b.*|sheet ?\d+")
+KONTOOR_MAX_BYTES = 15 * 1024 * 1024  # (a PO file is some 1 MB) a bigger workbook is not opened to look for them
 # Next's Contract Confirmation Report: its sheet is named after the supplier ("D05273 NSL Bangladesh"), so the sheet
 # names cannot tell; only its headings (Type / Contract No / Ex-Factory Date / Size) and an 'Item Number' label do.
 # They are looked for when no customer matches, or only by the weak names "Detail" / "EPIC": a Next report with such an
@@ -185,6 +194,8 @@ def detect_customer(sheets: list[str]) -> Detection:
     compact = [name.replace(" ", "") for name in names]             # "ExcelOut (PO)" too
     if any(name in compact for name in UNIQLO_SHEETS):
         scores["uniqlo"] = sum(name in compact for name in UNIQLO_SHEETS + UNIQLO_MORE)
+    if ACADEMY_SHEET in names:
+        scores["academy"] = 1
     if not scores:                                                  # the weak signals: only when nobody else matches
         if QUINCE_SHEET in names:
             scores["quince"] = 1
@@ -200,9 +211,10 @@ def detect_customer(sheets: list[str]) -> Detection:
 def inspect_workbook(data: bytes, file_name: str, chosen: str | None = None) -> tuple[str, Detection]:
     """Format check + sheet names + customer detection, in one go (run it in a worker thread). A workbook that no
     customer's sheet names match is opened (a small one only) to look for Kiabi's headings (when it has a sheet
-    "Sheet") and for Next's; Next's are also looked for when only Quince's "Detail" or Dockers' "EPIC" matched (common
-    sheet names): then Next wins for auto, and Quince or Dockers can still be chosen (a Dockers file with a copy of a
-    Next report in it stays a Dockers file when Dockers is chosen).
+    "Sheet"), for Kontoor's (sheets "Oct Buy" or "Sheet1") and for Next's; Kontoor's and Next's are also looked for when
+    only Quince's "Detail" or Dockers' "EPIC" matched (common sheet names): then Kontoor or Next wins for auto, and Quince
+    or Dockers can still be chosen (a Dockers file with a copy of a Next report in it stays a Dockers file when Dockers is
+    chosen).
 
     ``chosen``: the customer chosen for the upload (None: auto). Next's check (a process of its own, some 0.3 s) is
     left out when its answer cannot change the outcome: the chosen customer's sheet names are found, or Next was chosen
@@ -220,8 +232,12 @@ def inspect_sheets(data: bytes, file_name: str, chosen: str | None = None) -> tu
     kind = check_workbook(data, file_name)
     detection = detect_customer(sheet_names(data))
     if (not detection.candidates and KIABI_SHEET in map(normalise, detection.sheets) and len(data) <= KIABI_MAX_BYTES
-            and _is_kiabi(data)):
+            and _finds(kiabi_so.is_order_file, data)):
         detection = Detection("kiabi", ["kiabi"], detection.sheets)
+    if (set(detection.candidates) <= WEAK and len(data) <= KONTOOR_MAX_BYTES and kind in ("xlsx", "xls")
+            and any(KONTOOR_SHEETS.fullmatch(normalise(sheet)) for sheet in detection.sheets)
+            and _finds(kontoor_so.is_order_file, data)):
+        detection = Detection("kontoor", ["kontoor", *detection.candidates], detection.sheets)
     moot = chosen is not None and (chosen in detection.candidates or (chosen == "next" and not detection.candidates))
     check = (not moot and set(detection.candidates) <= WEAK and kind in NEXT_FORMATS and len(data) <= NEXT_MAX_BYTES)
     return kind, detection, check
@@ -232,9 +248,10 @@ def with_next(detection: Detection) -> Detection:
     return Detection("next", ["next", *detection.candidates], detection.sheets)
 
 
-def _is_kiabi(data: bytes) -> bool:
+def _finds(is_order_file: Callable[[bytes], bool], data: bytes) -> bool:
+    """Whether the workbook has this customer's headings; one that cannot be read has not."""
     try:
-        return kiabi_so.is_order_file(data)
+        return is_order_file(data)
     except BaseException as exc:         # (a Rust panic inside calamine is not an Exception)
         if not is_error(exc):
             raise

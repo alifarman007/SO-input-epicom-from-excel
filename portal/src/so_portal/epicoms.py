@@ -11,6 +11,11 @@ SO_PORTAL_EPICOMS_STORE, by default portal/data/epicoms-test):
   last version sent (``compare``).
 - POST /api/epicoms/send saves the page's JSON (the order lines with their file numbers) as the next version.
 
+A customer whose order comes in two steps (Kontoor: the master file first, every size null; then the PO files with the
+sizes) sends in its report which version it was read on top of, ``based_on``: that is the order it belongs to, and it
+must be the version sent last (else VERSION_CONFLICT: the file must be read again). There a style that gets its sizes is
+one change ("sized"), not a line removed and ten lines added.
+
 Store layout: <store>/<customer>/<so id>/so.json (the sales order: its styles and orders, and one entry per
 version) and v1.json, v2.json, ... (each version as sent). Deleting the folder starts again from nothing.
 
@@ -20,19 +25,20 @@ comparison and the answers of the two routes stay as they are.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
-import os
 import re
 import threading
-import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
+
+import kontoor_so
 
 from .customers import CUSTOMERS, parse_account, parse_customer
 from .errors import PortalError
+from .files import read_json as _read_json
+from .files import write_json as _write_json
 
 log = logging.getLogger("so_portal")
 
@@ -42,8 +48,10 @@ DATE_FIELDS = ("delivery_date", "in_store_date")
 VALUE_FIELDS = frozenset({"quantity", "file_no"})   # what is not part of a line's identity
 MAX_LINES = 1_000_000
 MAX_QUANTITY = 1_000_000_000_000                 # a quantity above this is a mistake (and sums must stay finite)
-RETRIES = 20                                     # Windows: a file another program has open cannot be replaced at once
 CHECK_HINT = "Press Check again: the page then compares the lines with the version sent last."
+READ_AGAIN_HINT = "Press Run again (or upload the file again): it is then read on top of the version sent last."
+WHOLE_HINT = ("Send the whole result of /api/extract (the page's JSON), with 'styles', 'pos', 'tab', 'title' and "
+              "'based_on'.")
 BODY_HINT = ("Send JSON: POST /api/epicoms/check {\"customer\", \"account\", \"orders\": [...]}; POST /api/epicoms/send "
              "{\"so_id\", \"version\", \"report\": {...the page's JSON...}}.")
 _SO_ID = re.compile(r"^TEST-[A-Z0-9]+-(\d{4,})$")
@@ -95,6 +103,17 @@ def identity(lines: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
     return found
 
 
+def style_date(line: Mapping[str, Any]) -> tuple[str, str]:
+    """Two steps (Kontoor): the style and CRD of a line. The colour, the PO and the sizes come later."""
+    return _text(line.get("style")), _text(line.get("delivery_date"))
+
+
+def size_key(line: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    """Two steps (Kontoor): what tells a line apart is its style, CRD and size, not the PO (more POs may be added to a
+    size) nor the colour (typed on the page)."""
+    return *style_date(line), _text(line.get("size_group")), _text(line.get("size"))
+
+
 def _num(value: float | int) -> float | int:
     """A sum of quantities as JSON should show it: 12, not 12.000000000001 (a whole number as an int)."""
     if isinstance(value, float):
@@ -104,17 +123,38 @@ def _num(value: float | int) -> float | int:
     return value
 
 
-def _group(lines: list[Mapping[str, Any]]) -> dict[tuple, dict[str, Any]]:
+def _group(lines: list[Mapping[str, Any]], key_of: Callable[[Mapping[str, Any]], tuple] = line_key,
+           ) -> dict[tuple, dict[str, Any]]:
     """key -> {lines: [indexes], quantity: sum, first: the first line}, in the order the lines come."""
     groups: dict[tuple, dict[str, Any]] = {}
     for index, line in enumerate(lines):
-        key = line_key(line)
+        key = key_of(line)
         group = groups.get(key)
         if group is None:
             groups[key] = group = {"lines": [], "quantity": 0, "first": line}
         group["lines"].append(index)
         group["quantity"] += line.get("quantity") or 0
     return groups
+
+
+def _file_no(line: Mapping[str, Any]) -> str | None:
+    return line["file_no"] if isinstance(line.get("file_no"), str) else None
+
+
+def _entry(change: str, first: Mapping[str, Any], lines: list[int], quantity_before: Any, quantity_after: Any,
+           file_no: Any) -> dict[str, Any]:
+    """An entry of ``changes`` (see compare)."""
+    return {"change": change, "key": key_fields(first), "lines": lines,
+            "quantity_before": _num(quantity_before), "quantity_after": _num(quantity_after),
+            "difference": _num(quantity_after - quantity_before), "file_no_before": file_no}
+
+
+def _summary(before: list[Mapping[str, Any]], after: list[Mapping[str, Any]], counts: Mapping[str, int]) -> dict[str, Any]:
+    quantity_before = sum((line.get("quantity") or 0) for line in before)
+    quantity_after = sum((line.get("quantity") or 0) for line in after)
+    return {"lines_before": len(before), "lines_after": len(after), **counts,
+            "quantity_before": _num(quantity_before), "quantity_after": _num(quantity_after),
+            "difference": _num(quantity_after - quantity_before)}
 
 
 def compare(before: list[Mapping[str, Any]], after: list[Mapping[str, Any]]) -> dict[str, Any]:
@@ -132,21 +172,14 @@ def compare(before: list[Mapping[str, Any]], after: list[Mapping[str, Any]]) -> 
     changes: list[dict[str, Any]] = []
     counts = {"unchanged": 0, "changed": 0, "added": 0, "removed": 0}
     carry: list[dict[str, Any] | None] = [None] * len(after)
-
-    def entry(change: str, group: Mapping[str, Any], lines: list[int], quantity_before: Any,
-              quantity_after: Any, file_no: Any) -> dict[str, Any]:
-        return {"change": change, "key": key_fields(group["first"]), "lines": lines,
-                "quantity_before": _num(quantity_before), "quantity_after": _num(quantity_after),
-                "difference": _num(quantity_after - quantity_before), "file_no_before": file_no}
-
     for key, group in new.items():
         previous = old.get(key)
         if previous is None:
             counts["added"] += 1
-            changes.append(entry("added", group, group["lines"], 0, group["quantity"], None))
+            changes.append(_entry("added", group["first"], group["lines"], 0, group["quantity"], None))
             continue
         first = previous["first"]
-        had = {"file_no": first.get("file_no") if isinstance(first.get("file_no"), str) else None,
+        had = {"file_no": _file_no(first),
                "delivery_date": first.get("delivery_date") if "in_store_date" in first else None}
         if had["file_no"] or had["delivery_date"]:
             for index in group["lines"]:
@@ -155,20 +188,87 @@ def compare(before: list[Mapping[str, Any]], after: list[Mapping[str, Any]]) -> 
             counts["unchanged"] += 1
         else:
             counts["changed"] += 1
-            changes.append(entry("changed", group, group["lines"], previous["quantity"], group["quantity"],
-                                 had["file_no"]))
+            changes.append(_entry("changed", group["first"], group["lines"], previous["quantity"], group["quantity"],
+                                  had["file_no"]))
     for key, group in old.items():
         if key not in new:
             counts["removed"] += 1
-            first = group["first"]
-            changes.append(entry("removed", group, [], group["quantity"], 0,
-                                 first.get("file_no") if isinstance(first.get("file_no"), str) else None))
-    quantity_before = sum((line.get("quantity") or 0) for line in before)
-    quantity_after = sum((line.get("quantity") or 0) for line in after)
-    summary = {"lines_before": len(before), "lines_after": len(after), **counts,
-               "quantity_before": _num(quantity_before), "quantity_after": _num(quantity_after),
-               "difference": _num(quantity_after - quantity_before)}
-    return {"summary": summary, "changes": changes, "carry": carry}
+            changes.append(_entry("removed", group["first"], [], group["quantity"], 0, _file_no(group["first"])))
+    return {"summary": _summary(before, after, counts), "changes": changes, "carry": carry}
+
+
+def compare_two_steps(before: list[Mapping[str, Any]], after: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """``compare`` for a customer whose order comes in two steps (Kontoor): a line is told apart by its style, CRD and
+    size, and there are two more kinds of change, each one entry per style and CRD:
+
+    - "sized": the style had no size (one line, size null) and has them now. ``lines`` are its size lines, the
+      quantities are those of the whole style. Its lines take over the file number the style had.
+    - "coloured": the colour of the style is another one than before ({"colour_before", "colour_after"}, no quantities).
+    """
+    old, new = _group(before, size_key), _group(after, size_key)
+    styles_before, styles_after = _group(before, style_date), _group(after, style_date)
+    counts = {"unchanged": 0, "changed": 0, "added": 0, "removed": 0, "sized": 0, "coloured": 0}
+    changes: list[dict[str, Any]] = []
+    carry: list[dict[str, Any] | None] = [None] * len(after)
+
+    def give(lines: list[int], file_no: str | None) -> None:
+        for index in lines if file_no else ():
+            carry[index] = {"file_no": file_no, "delivery_date": None}
+
+    def has_sizes(lines: list[Mapping[str, Any]], group: Mapping[str, Any]) -> bool:
+        return any(_text(lines[index].get("size")) for index in group["lines"])
+
+    sized: set[tuple] = set()
+    coloured: set[tuple] = set()
+    for style, group in styles_after.items():
+        previous = styles_before.get(style)
+        if previous is None:
+            continue
+        first, was = group["first"], previous["first"]
+        if _text(first.get("colour")) != _text(was.get("colour")):
+            coloured.add(style)
+        if has_sizes(after, group) and not has_sizes(before, previous):
+            sized.add(style)
+            give(group["lines"], _file_no(was))
+
+    started: set[tuple] = set()
+    for key, group in new.items():
+        style, first = key[:2], group["first"]
+        if style not in started:                     # the entries of the whole style, before those of its sizes
+            started.add(style)
+            whole = styles_after[style]
+            pos = dict.fromkeys(str(after[index]["po"]) for index in whole["lines"] if after[index].get("po"))
+            about = {name: value for name, value in first.items() if name not in ("po", "size", "size_group")}
+            if style in coloured:
+                counts["coloured"] += 1
+                changes.append({**_entry("coloured", about, whole["lines"], 0, 0, _file_no(styles_before[style]["first"])),
+                                "quantity_before": None, "quantity_after": None, "difference": None,
+                                "colour_before": styles_before[style]["first"].get("colour"),
+                                "colour_after": first.get("colour")})
+            if style in sized:
+                previous = styles_before[style]
+                counts["sized"] += 1
+                changes.append(_entry("sized", {"po": ", ".join(pos) or None, **about}, whole["lines"],
+                                      previous["quantity"], whole["quantity"], _file_no(previous["first"])))
+        if style in sized:
+            continue
+        previous = old.get(key)
+        if previous is None:
+            counts["added"] += 1
+            changes.append(_entry("added", first, group["lines"], 0, group["quantity"], None))
+            continue
+        give(group["lines"], _file_no(previous["first"]))
+        if _num(previous["quantity"]) != _num(group["quantity"]):
+            counts["changed"] += 1
+            changes.append(_entry("changed", first, group["lines"], previous["quantity"], group["quantity"],
+                                  _file_no(previous["first"])))
+        elif style not in coloured:
+            counts["unchanged"] += 1
+    for key, group in old.items():
+        if key not in new and key[:2] not in sized:
+            counts["removed"] += 1
+            changes.append(_entry("removed", group["first"], [], group["quantity"], 0, _file_no(group["first"])))
+    return {"summary": _summary(before, after, counts), "changes": changes, "carry": carry}
 
 
 # --- the test store (the stand-in for Epicoms) -------------------------------------------------------------------
@@ -183,37 +283,6 @@ def _when(text: Any) -> float:
         return datetime.fromisoformat(str(text)).timestamp()
     except (TypeError, ValueError, OverflowError, OSError):
         return 0.0
-
-
-def _patiently(action: Any) -> Any:
-    """``action()``, tried again for a moment when Windows refuses it because another program (a virus scanner, an
-    editor) has the file open; the portal's own threads never collide, as they use the store's lock."""
-    for attempt in range(RETRIES):
-        try:
-            return action()
-        except PermissionError:
-            if attempt == RETRIES - 1:
-                raise
-            time.sleep(0.05)
-    return None
-
-
-def _read_json(path: Path) -> Any:
-    return json.loads(_patiently(lambda: path.read_text(encoding="utf-8")))
-
-
-def _write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
-    """Write the file whole or not at all (a temporary file next to it, then renamed)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    text = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=indent,
-                      separators=None if indent else (",", ":"))
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        _patiently(lambda: os.replace(temporary, path))
-    finally:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
 
 
 def store_error(store: Path, exc: BaseException, doing: str, customer: str | None = None) -> PortalError:
@@ -280,18 +349,54 @@ class TestStore:
                 best, best_score = order, score
         return best
 
-    def lines(self, customer: str, order: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """The order lines of the sales order's last version, as they were sent (``order``: from ``orders``, whose
-        so_id is the name of its folder)."""
+    def _last_report(self, customer: str, order: Mapping[str, Any]) -> dict[str, Any]:
+        """The sales order's last version as it was sent, the page's whole JSON (``order``: from ``orders``, whose so_id
+        is the name of its folder)."""
         last = order["versions"][-1]
         path = self._customer_folder(customer) / order["so_id"] / f"v{last['version']}.json"
         try:
             with self._lock:
-                sent = _read_json(path)
-            lines = sent["report"]["orders"]
+                report = _read_json(path)["report"]
+            if not isinstance(report["orders"], list):
+                raise ValueError("its order lines are no list")
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise store_error(self.folder, exc, "read", customer) from exc
-        return [line for line in lines if isinstance(line, dict)]
+        return report
+
+    def lines(self, customer: str, order: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The order lines of the sales order's last version, as they were sent."""
+        return [line for line in self._last_report(customer, order)["orders"] if isinstance(line, dict)]
+
+    def last_reports(self, customer: str) -> list[tuple[str, int, dict[str, Any]]]:
+        """(so_id, version, the page's JSON) of the last version of every sales order of the customer; the one sent last
+        is at the end."""
+        with self._lock:
+            orders = sorted(self._orders(customer), key=lambda order: (_when(order["versions"][-1].get("sent_at")),
+                                                                       int(_SO_ID.match(order["so_id"]).group(1))))
+            return [(order["so_id"], int(order["versions"][-1]["version"]), self._last_report(customer, order))
+                    for order in orders]
+
+    def read_on(self, customer: str, report: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Two steps (Kontoor): the sales order this report is the next version of, None for a new one. It says so itself
+        (``based_on``). VERSION_CONFLICT when that is not the version sent last: it lacks what was sent since."""
+        based_on = _based_on(report.get("based_on"), customer)
+        with self._lock:
+            if based_on is None:
+                sent = {so_id: (version, last) for so_id, version, last in self.last_reports(customer)}
+                so_id = kontoor_so.find_order(report, {key: last for key, (_, last) in sent.items()})
+                if so_id is None:
+                    return None
+                raise _read_again(f"This order was sent meanwhile: it is {so_id}, version {sent[so_id][0]}.", customer)
+            so_id, version = based_on
+            order = next((order for order in self._orders(customer) if order["so_id"] == so_id), None)
+            if order is None:
+                raise _read_again(f"This file was read on top of version {version} of {so_id}, which is no longer in the "
+                                  "Epicoms test store (it was deleted?).", customer)
+            last = int(order["versions"][-1]["version"])
+            if last != version:
+                raise _read_again(f"This file was read on top of version {version} of {so_id}, but version {last} was sent "
+                                  f"since ({order['versions'][-1].get('sent_at')}).", customer)
+            return order
 
     def last_sent(self, customer: str, account: str | None,
                   styles: set[tuple[str, str]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -301,14 +406,22 @@ class TestStore:
             order = self.find(customer, account, styles)
             return order, (self.lines(customer, order) if order else [])
 
+    def last_read(self, customer: str,
+                  report: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """``last_sent`` for a customer whose order comes in two steps (see ``read_on``)."""
+        with self._lock:
+            order = self.read_on(customer, report)
+            return order, (self.lines(customer, order) if order else [])
+
     def send(self, customer: str, account: str | None, report: Mapping[str, Any], lines: list[dict[str, Any]],
              expected_so: str | None, expected_version: int) -> dict[str, Any]:
         """Save ``report`` as the next version of its sales order (a new sales order when none has its styles and
         orders). ``expected_so`` and ``expected_version`` are what the page was told by the check: when the store
         changed since (another upload of the same order was sent meanwhile), VERSION_CONFLICT (409)."""
-        styles = identity(lines)
+        two_steps = CUSTOMERS[customer].two_steps
+        styles = {style_date(line) for line in lines} if two_steps else identity(lines)
         with self._lock:
-            order = self.find(customer, account, styles)
+            order = self.read_on(customer, report) if two_steps else self.find(customer, account, styles)
             current = order["so_id"] if order else None
             last = order["versions"][-1] if order else None
             version = (int(last["version"]) if last else 0) + 1
@@ -369,6 +482,11 @@ def _conflict(order: Mapping[str, Any] | None, last: Mapping[str, Any] | None, e
     return PortalError("VERSION_CONFLICT", message, 409, CHECK_HINT, customer=customer)
 
 
+def _read_again(message: str, customer: str) -> PortalError:
+    """VERSION_CONFLICT (409) of a report that was not read on top of the version sent last."""
+    return PortalError("VERSION_CONFLICT", message, 409, READ_AGAIN_HINT, customer=customer)
+
+
 # --- the two routes: reading the request, the answer ------------------------------------------------------------
 
 def bad_request(message: str, customer: str | None = None) -> PortalError:
@@ -406,6 +524,16 @@ def _lines(value: Any, where: str, customer: str) -> list[dict[str, Any]]:
     return value
 
 
+def _based_on(value: Any, customer: str) -> tuple[str, int] | None:
+    """Two steps (Kontoor): the 'based_on' of a report, (so_id, version); None for a new order."""
+    if value is None:
+        return None
+    if isinstance(value, dict) and isinstance(value.get("so_id"), str) and type(value.get("version")) is int:
+        return value["so_id"], value["version"]
+    raise PortalError("BAD_REQUEST", "'based_on' must be {\"so_id\", \"version\"} as /api/extract gave it, or null.", 400,
+                      WHOLE_HINT, customer=customer)
+
+
 def _is_quantity(value: Any) -> bool:
     """None (no quantity: 0), or a number that is finite and not absurdly large (sums must stay finite)."""
     if value is None:
@@ -420,20 +548,23 @@ def _is_quantity(value: Any) -> bool:
 
 def check(store: TestStore, body: Any) -> dict[str, Any]:
     """POST /api/epicoms/check: the version this upload becomes when it is sent, and what changed since the version
-    sent last. ``body``: {customer, account (Dockers), orders: the order lines (the page sends them with file_no)}."""
+    sent last. ``body``: {customer, account (Dockers), orders: the order lines (the page sends them with file_no)};
+    Kontoor also {based_on, tab, title}, as its report has them."""
     if not isinstance(body, dict):
         raise bad_request("The request must be a JSON object.")
     customer = _customer(body.get("customer"))
     account = _account(customer, body.get("account"))
     lines = _lines(body.get("orders"), "orders", customer)
-    order, sent_lines = store.last_sent(customer, account, identity(lines))
+    two_steps = CUSTOMERS[customer].two_steps
+    order, sent_lines = (store.last_read(customer, body) if two_steps else
+                         store.last_sent(customer, account, identity(lines)))
     answer: dict[str, Any] = {"mode": MODE, "customer": customer, "account": account, "found": order is not None,
                               "so_id": None, "version": 1, "previous": None, "summary": None, "changes": [],
                               "carry": None}
     if order is None:
         return answer
     last = order["versions"][-1]
-    result = compare(sent_lines, lines)
+    result = (compare_two_steps if two_steps else compare)(sent_lines, lines)
     answer.update({"so_id": order["so_id"], "version": int(last["version"]) + 1,
                    "previous": {"version": last["version"], "sent_at": last.get("sent_at"), "file": last.get("file"),
                                 "lines": last.get("lines"), "quantity": last.get("quantity")}, **result})
@@ -466,6 +597,12 @@ def send(store: TestStore, body: Any) -> dict[str, Any]:
     if not lines:
         raise PortalError("NOT_SENDABLE", "There are no order lines to send.", 422,
                           "Upload an order file with order lines.", customer=customer)
+    if CUSTOMERS[customer].two_steps:             # the next file is read on top of this one: it must be whole
+        try:
+            kontoor_so.SalesOrder.from_report(report)
+        except ValueError as exc:
+            raise PortalError("BAD_REQUEST", f"This is no whole {CUSTOMERS[customer].name} result: {exc}.", 400, WHOLE_HINT,
+                              customer=customer) from exc
     saved = store.send(customer, account, report, lines, so_id.strip() if isinstance(so_id, str) else None, version)
     return {"status": "SENT", "mode": MODE, "customer": customer, "account": account, **saved,
             "message": f"Sent as version {saved['version']} of {saved['so_id']}"

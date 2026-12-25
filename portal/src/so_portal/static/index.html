@@ -83,10 +83,11 @@
           <dl class="api-fields">
             <dt><code>file</code></dt><dd>The order workbook (required).</dd>
             <dt><code>file2</code></dt><dd>Uniqlo only: its second file. Uniqlo sends the Raw Material Order List Report and the Finished Goods Order List, in either order.</dd>
-            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code>, <code>dockers</code>, <code>kiabi</code> or <code>next</code>.</dd>
+            <dt><code>customer</code></dt><dd><code>auto</code> (default), <code>amazon</code>, <code>dunnes</code>, <code>walmart</code>, <code>uniqlo</code>, <code>quince</code>, <code>dockers</code>, <code>kiabi</code>, <code>next</code>, <code>academy</code> or <code>kontoor</code>.</dd>
             <dt><code>size_ratio</code></dt><dd>Quince only (its file has no sizes): the size ratio as JSON, e.g. <code>{"*": {"XS": 10.3, "S": 29.5, "M": 32.2, "L": 19.5, "XL": 8.5}}</code>; percent per size, adding up to 100; <code>"*"</code> = every style, or name a style. Without it there are no order lines.</dd>
             <dt><code>account</code></dt><dd>Dockers only: its account, <code>liverpool</code> (the default). IAC, RETRO, ORBICO, KARMA, BR and MODALUX are coming.</dd>
             <dt><code>style</code></dt><dd>Kiabi only: the style number of the file (it is not in the file), e.g. <code>FKS27SDBROD</code>. Not needed when the file name has it (<code>FKS27SDBROD@EA1601.xlsx</code>).</dd>
+            <dt><code>tab</code></dt><dd>Kontoor only: the month tab of its master file, e.g. <code>Oct Buy</code>. Without it a file with several tabs answers <code>TAB_MISSING</code> and lists them in <code>tabs</code>.</dd>
           </dl>
           <pre class="code" id="api-curl">curl -F "file=@order.xlsx" -F "customer=auto" http://127.0.0.1:8000/api/extract</pre>
           <p class="muted small">In Windows PowerShell type <code>curl.exe</code> instead of <code>curl</code>.</p>
@@ -96,11 +97,14 @@
           <p class="muted small">Dockers (Liverpool): each line also has <code>po</code> and <code>upc</code>; <code>quantity</code> is the file's Final QTY, <code>size</code> its SIZE column.</p>
           <p class="muted small">Kiabi: each line also has <code>shipment</code>; <code>size</code> and <code>quantity</code> come from Purchase Plan Size Breakdown Qty and must add up to Supplier Confirmed Qty, <code>delivery_date</code> is the FCR Negotiated Date.</p>
           <p class="muted small">Next: each line also has <code>po</code> (Contract No), <code>type</code>, <code>delivery_no</code> and <code>item_option</code>; <code>style</code> is the item number and description (<code>355889-PULL ON BROWN BG</code>), <code>colour</code> comes from the description, and <code>delivery_date</code> is the Ex-Factory Date. Quantities are whole pieces that add up to each delivery's Total.</p>
+          <p class="muted small">Academy: each line also has <code>po</code>; <code>style</code> is VPN (Component), <code>colour</code> SUPP DIFF 1, <code>size</code> DIFF 2 and <code>delivery_date</code> NOT BEFORE. <code>quantity</code> is Total Item Eaches, the pack and non-pack rows added up.</p>
+          <p class="muted small">Kontoor: the order comes in two steps. The master file gives <code>style</code> (without the <code>10</code> in front; the file's own is <code>master_style</code>), <code>quantity</code> and <code>delivery_date</code> (Target CRD), with <code>size</code> null. A PO file fills in the sizes of its styles (matched on style and CRD) in the version that was sent to Epicoms last, named in <code>based_on</code>; send that version first. <code>colour</code> is the style number, or null for the styles of <code>/api/kontoor/exceptions</code>, whose colour is typed by hand.</p>
           <p class="api-rule">Import into the ERP only when <code>status</code> is <code>"PASS"</code>.</p>
           <p>Any other HTTP status returns <code>{"status": "ERROR", "error": {"code", "message", "hint", "id"}}</code>.</p>
           <p><span class="method">GET</span> <code>/api/file-numbers?customer=amazon</code> <span class="muted">the buyer's active file numbers (from CIMS), to give each order line a file number; <code>buyer=</code> asks for another buyer name</span></p>
-          <p><span class="method">POST</span> <code>/api/epicoms/check</code> <span class="muted">JSON <code>{"customer", "account", "orders"}</code>: was this order sent to Epicoms before? The version it becomes (1 = new) and what changed since the version sent last (quantity changed, line added or removed)</span></p>
+          <p><span class="method">POST</span> <code>/api/epicoms/check</code> <span class="muted">JSON <code>{"customer", "account", "orders"}</code>: was this order sent to Epicoms before? The version it becomes (1 = new) and what changed since the version sent last (quantity changed, line added or removed). Kontoor: send also <code>based_on</code>, <code>tab</code> and <code>title</code></span></p>
           <p><span class="method">POST</span> <code>/api/epicoms/send</code> <span class="muted">JSON <code>{"so_id", "version", "report"}</code>: Send to Epicoms (a PASS result only). Test mode: Epicoms is not connected yet, so the portal server keeps what is sent</span></p>
+          <p><span class="method">GET</span> <span class="method">POST</span> <code>/api/kontoor/exceptions</code> <span class="muted">Kontoor: the styles whose colour is typed by hand, <code>{"styles": [...]}</code> (POST: the whole list)</span></p>
           <p><a href="/docs" target="_blank" rel="noopener">Interactive API docs (/docs)</a> <span class="muted">· needs internet for its scripts</span></p>
         </div>
       </details>
@@ -157,6 +161,13 @@
           <div class="bar" id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><span class="bar-fill" id="bar-fill"></span></div>
         </div>
       </div>
+
+      <!-- Kontoor only: the month tabs of the master file (each is a sales order of its own) -->
+      <fieldset class="field months" id="tab-set" aria-describedby="tab-hint" hidden>
+        <legend class="label">Month</legend>
+        <div class="seg" id="tab-options"></div>
+        <p class="hint" id="tab-hint"></p>
+      </fieldset>
     </section>
 
     <section class="result-area" id="result-area" aria-label="Result">

@@ -13,11 +13,13 @@ class PortalError(Exception):
     """A request that cannot be done: a code from the API table, an HTTP status, a plain message, a hint.
 
     ``customer`` and ``file`` are what was known when it failed; ``error_id`` is set only for
-    INTERNAL_ERROR (the same id is in the server log, next to the traceback).
+    INTERNAL_ERROR (the same id is in the server log, next to the traceback). ``tabs``: only for TAB_MISSING
+    (Kontoor), the month tabs that can be chosen.
     """
 
     def __init__(self, code: str, message: str, status: int, hint: str | None = None, *,
-                 customer: str | None = None, file: str | None = None, error_id: str | None = None) -> None:
+                 customer: str | None = None, file: str | None = None, error_id: str | None = None,
+                 tabs: list[dict[str, Any]] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
@@ -26,12 +28,14 @@ class PortalError(Exception):
         self.customer = customer
         self.file = file
         self.error_id = error_id
+        self.tabs = tabs
 
     def envelope(self) -> dict[str, Any]:
         """The JSON body of every non-200 response."""
-        return {"status": "ERROR",
+        body = {"status": "ERROR",
                 "error": {"code": self.code, "message": self.message, "hint": self.hint, "id": self.error_id},
                 "customer": self.customer, "file": self.file}
+        return body if self.tabs is None else {**body, "tabs": self.tabs}
 
 
 def busy(message: str, file: str | None = None) -> PortalError:

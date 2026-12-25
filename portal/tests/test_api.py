@@ -101,6 +101,8 @@ def test_health(client):
     assert body["customers"]["dockers"] == {"ready": True, "tool": "dockers-so 1.0.0", "error": None}
     assert body["customers"]["kiabi"] == {"ready": True, "tool": "kiabi-so 1.0.0", "error": None}
     assert body["customers"]["next"] == {"ready": True, "tool": "next-so 1.0.0", "error": None}
+    assert body["customers"]["academy"] == {"ready": True, "tool": "academy-so 1.0.0", "error": None}
+    assert body["customers"]["kontoor"] == {"ready": True, "tool": "kontoor-so 1.0.0", "error": None}
 
 
 def test_customers(client):
@@ -109,29 +111,35 @@ def test_customers(client):
     assert response.json() == {"max_upload_mb": 50, "customers": [
         {"id": "amazon", "name": "Amazon", "file": "Order Commit file (sheet 'Vendor Central Excel Output')",
          "file2": None, "extensions": [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"], "extra_fields": [],
-         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False},
+         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
         {"id": "dunnes", "name": "Dunnes Stores", "file": "Order Commit file (PO sheets + SKU sheet)",
          "file2": None, "extensions": [".xlsx", ".xlsm"], "extra_fields": ["po"], "ratio_sizes": None,
-         "accounts": None, "accounts_coming": None, "needs_style": False},
+         "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
         {"id": "walmart", "name": "Walmart", "file": "AEX file (Store Summary + Pack Details sheets)",
          "file2": None, "extensions": [".xlsx", ".xlsm"], "extra_fields": ["source"], "ratio_sizes": None,
-         "accounts": None, "accounts_coming": None, "needs_style": False},
+         "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
         {"id": "uniqlo", "name": "Uniqlo", "file": "Raw Material Order List Report (sheet 'ExcelOut(Color)')",
          "file2": "Finished Goods Order List (sheet 'ExcelOut(PO)')", "extensions": [".xlsx", ".xlsm", ".xls"],
-         "extra_fields": ["order_plan_number"], "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False},
+         "extra_fields": ["order_plan_number"], "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
         {"id": "quince", "name": "Quince", "file": "Forecast file (sheet 'Detail')", "file2": None,
          "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": [],
-         "ratio_sizes": ["XS", "S", "M", "L", "XL", "XXL", "XXXL"], "accounts": None, "accounts_coming": None, "needs_style": False},
+         "ratio_sizes": ["XS", "S", "M", "L", "XL", "XXL", "XXXL"], "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
         {"id": "dockers", "name": "Dockers", "file": "Liverpool Order Commit file (sheet 'EPIC')", "file2": None,
          "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["po", "upc"], "ratio_sizes": None,
          "accounts": [{"id": "liverpool", "name": "Liverpool"}],
-         "accounts_coming": ["IAC", "RETRO", "ORBICO", "KARMA", "BR", "MODALUX"], "needs_style": False},
+         "accounts_coming": ["IAC", "RETRO", "ORBICO", "KARMA", "BR", "MODALUX"], "needs_style": False, "two_steps": False},
         {"id": "kiabi", "name": "Kiabi", "file": "Order Commit file (one style per file)", "file2": None,
          "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["shipment"], "ratio_sizes": None,
-         "accounts": None, "accounts_coming": None, "needs_style": True},
+         "accounts": None, "accounts_coming": None, "needs_style": True, "two_steps": False},
         {"id": "next", "name": "Next", "file": "Contract Confirmation Report", "file2": None,
          "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["po", "type", "delivery_no", "item_option"],
-         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False}]}
+         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
+        {"id": "academy", "name": "Academy", "file": "Order Commit file (sheet 'Complex Pack Item Details')",
+         "file2": None, "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["po"], "ratio_sizes": None,
+         "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": False},
+        {"id": "kontoor", "name": "Kontoor", "file": "Master file (choose its month tab), then the PO files with the sizes",
+         "file2": None, "extensions": [".xlsx", ".xlsm", ".xls"], "extra_fields": ["po", "master_style", "size_group"],
+         "ratio_sizes": None, "accounts": None, "accounts_coming": None, "needs_style": False, "two_steps": True}]}
 
 
 def test_max_upload_mb_shown_as_set(make_client, tmp_path):
@@ -261,7 +269,7 @@ def test_wrong_customer(client):
 def test_invalid_customer(client):
     body = error_of(upload(client, sample(DUNNES_ORDER), customer="Tesco"), 400, "INVALID_CUSTOMER")
     assert body["error"]["message"] == ("Unknown customer 'Tesco'. Use one of: auto, amazon, dunnes, walmart, uniqlo, "
-                                        "quince, dockers, kiabi, next.")
+                                        "quince, dockers, kiabi, next, academy, kontoor.")
     assert body["customer"] is None and body["file"] is None
 
 

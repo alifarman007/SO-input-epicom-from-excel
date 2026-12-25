@@ -18,6 +18,8 @@ DEFAULT_AMAZON_MASTER = AMAZON_PROJECT / "data" / "masters"
 DEFAULT_FILE_API_URL = "https://data2.epicbd.com/CIMS_API/CIMSAPI/OrderMaster/GetBuyerWiseActiveFileList"
 # Send to Epicoms: until the Epicoms APIs are given, what is sent is kept here (the test store, see epicoms.py)
 DEFAULT_EPICOMS_STORE = Path(__file__).resolve().parents[2] / "data" / "epicoms-test"
+# Kontoor: the styles whose colour is typed by hand, once the list was changed on the page (see kontoor.py)
+DEFAULT_KONTOOR_EXCEPTIONS = Path(__file__).resolve().parents[2] / "data" / "kontoor-exceptions.json"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -35,7 +37,7 @@ class Settings:
     whole header line ("X-Api-Key: …"); never shown or logged. ``file_api_timeout``: seconds to wait.
 
     ``epicoms_store``: the folder of the Epicoms test store (what "Send to Epicoms" sent, until the Epicoms APIs
-    are connected).
+    are connected). ``kontoor_exceptions``: the file with Kontoor's exception styles (made when the list is changed).
     """
 
     max_upload_mb: float = 50.0
@@ -45,6 +47,7 @@ class Settings:
     file_api_auth: str | None = field(default=None, repr=False)
     file_api_timeout: float = 20.0
     epicoms_store: Path = DEFAULT_EPICOMS_STORE
+    kontoor_exceptions: Path = DEFAULT_KONTOOR_EXCEPTIONS
 
     def __post_init__(self) -> None:
         size = self.max_upload_mb
@@ -55,6 +58,7 @@ class Settings:
             raise ConfigError(f"SO_PORTAL_MAX_JOBS must be a whole number of 1 or more (got {jobs!r}).")
         object.__setattr__(self, "amazon_master", Path(self.amazon_master))
         object.__setattr__(self, "epicoms_store", Path(self.epicoms_store))
+        object.__setattr__(self, "kontoor_exceptions", Path(self.kontoor_exceptions))
         url = str(self.file_api_url or "").strip()
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc or _CONTROL.search(url) or " " in url:
@@ -76,7 +80,8 @@ class Settings:
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
         """Settings from SO_PORTAL_MAX_UPLOAD_MB, SO_PORTAL_AMAZON_MASTER, SO_PORTAL_MAX_JOBS,
-        SO_PORTAL_FILE_API_URL, SO_PORTAL_FILE_API_AUTH and SO_PORTAL_EPICOMS_STORE.
+        SO_PORTAL_FILE_API_URL, SO_PORTAL_FILE_API_AUTH, SO_PORTAL_EPICOMS_STORE and
+        SO_PORTAL_KONTOOR_EXCEPTIONS.
 
         A variable that is not set (or empty) keeps its default; a wrong value raises ConfigError.
         """
@@ -106,6 +111,9 @@ class Settings:
         raw = _value(env, "SO_PORTAL_EPICOMS_STORE")
         if raw is not None:
             values["epicoms_store"] = Path(raw).expanduser()
+        raw = _value(env, "SO_PORTAL_KONTOOR_EXCEPTIONS")
+        if raw is not None:
+            values["kontoor_exceptions"] = Path(raw).expanduser()
         return cls(**values)  # type: ignore[arg-type]
 
 

@@ -1,5 +1,5 @@
 """SO Portal: a light web page + HTTP API over the Amazon, Dunnes Stores, Walmart, Uniqlo, Quince,
-Dockers, Kiabi and Next extractors.
+Dockers, Kiabi, Next, Academy and Kontoor extractors.
 
 Upload a customer order Excel file and get the order lines (style, colour, size, delivery date,
 quantity) as JSON, ready to be put into the ERP. Run ``so-portal`` (or ``python -m so_portal``)

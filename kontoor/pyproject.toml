@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kontoor-so"
+dynamic = ["version"]
+description = "Kontoor sales orders in two steps: the master file (no sizes yet), then the PO files that fill the sizes, as JSON"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-calamine>=0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[project.scripts]
+kontoor-so = "kontoor_so.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "kontoor_so._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

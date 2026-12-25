@@ -4,7 +4,7 @@ Every customer sends its orders in its own Excel format. **SO Portal** reads tha
 clean sales order lines (style, colour, size, delivery date, quantity) as JSON or Excel, with checks
 against the file's own totals. The lines are then ready to go into the ERP (Epicoms).
 
-Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dockers (Liverpool), Kiabi, Next**.
+Supported customers: **Amazon, Dunnes Stores, Walmart, Uniqlo / GU, Quince, Dockers (Liverpool), Kiabi, Next, Academy, Kontoor**.
 
 ## Demo video
 
@@ -49,6 +49,8 @@ The files are read in memory and never saved on the server.
 | Dockers | Liverpool order file (sheet EPIC) | other accounts are coming |
 | Kiabi | Order Commit file of one style | you type the style number on the page (or put it in the file name) |
 | Next | Contract Confirmation Report of one booking | nothing extra to type |
+| Academy | Order Commit file (sheet Complex Pack Item Details) | pack and non-pack units are added up; nothing extra to type |
+| Kontoor | **in two steps**: the master file (no sizes), 30 to 60 days later the PO files with the sizes | you choose the month and type the colour of the exception styles; send each step to Epicoms before the next file |
 
 ## Requirements
 
@@ -67,7 +69,7 @@ cd SO-input-epicom-from-excel
 # 2. Create the shared virtual environment (one for the whole project)
 python -m venv .venv
 
-# 3. Install the portal; it installs the eight customer extractors too
+# 3. Install the portal; it installs the ten customer extractors too
 cd portal
 ..\.venv\Scripts\python -m pip install --upgrade pip
 ..\.venv\Scripts\python -m pip install -r requirements.txt
@@ -107,10 +109,12 @@ Without this setting the portal still works, but the File numbers card can't loa
 
 ## Using the portal
 
-1. **Choose the customer** (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next).
+1. **Choose the customer** (Amazon, Dunnes Stores, Walmart, Uniqlo, Quince, Dockers, Kiabi, Next, Academy, Kontoor).
 2. **Drop the Excel file** on the page (or click to choose). For Uniqlo, drop both files.
    - Quince: fill in the **Size ratio %** card and press **Calculate**.
    - Kiabi: type the **Style no.** (if it is not already in the file name).
+   - Kontoor: drop the master file, click the **Month** and send the order (sizes empty). When a PO file comes, drop it
+     here too: it fills in the sizes, and you send the order again as the next version.
 3. Read the result: **PASS** or **CHECK FAILED**, the totals, and any warnings.
 4. **Assign file numbers**: select lines (click, Shift+click, or the header box), choose a file number, press **Assign**.
 5. Use the **column filters** (as in Excel) to find lines; **Download Excel** saves the lines shown.
@@ -149,6 +153,8 @@ cd dunnes
 | Dockers | `dockers-so` |
 | Kiabi | `kiabi-so` |
 | Next | `next-so` |
+| Academy | `academy-so` |
+| Kontoor | `kontoor-so` |
 | Portal | `so-portal` |
 
 ## Settings
@@ -163,6 +169,7 @@ Set these as environment variables before you start the portal. Every one is opt
 | `SO_PORTAL_FILE_API_URL` | the CIMS file list address | where the file numbers come from |
 | `SO_PORTAL_FILE_API_AUTH` | (none) | the CIMS credentials (never shown or logged) |
 | `SO_PORTAL_EPICOMS_STORE` | `portal/data/epicoms-test` | Send to Epicoms, test mode: where sent orders are kept |
+| `SO_PORTAL_KONTOOR_EXCEPTIONS` | `portal/data/kontoor-exceptions.json` | the Kontoor styles whose colour is typed by hand |
 
 ## Tests
 
@@ -185,7 +192,7 @@ cd dunnes
 
 ```
 SO-input-epicom-from-excel/
-├── portal/     web page + HTTP API over all eight customers (FastAPI)  ← start here
+├── portal/     web page + HTTP API over all ten customers (FastAPI)  ← start here
 ├── amazon/     Amazon extractor        (so_builder)
 ├── dunnes/     Dunnes Stores extractor (dunnes_so)
 ├── walmart/    Walmart extractor       (walmart_so)
@@ -194,6 +201,8 @@ SO-input-epicom-from-excel/
 ├── dockers/    Dockers extractor       (dockers_so)
 ├── kiabi/      Kiabi extractor         (kiabi_so)
 ├── next/       Next extractor          (next_so)
+├── academy/    Academy extractor       (academy_so)
+├── kontoor/    Kontoor extractor       (kontoor_so)
 ├── promo/      the demo video: scenes, voiceover, screenshots, out/ (the MP4 files)
 ├── _archive/   older versions
 └── .venv/      the shared Python environment (not in git)
@@ -206,4 +215,4 @@ and tests (`tests/`).
 
 - [portal/README.md](portal/README.md): every portal feature, the API, error codes and logs
 - Each customer folder's README covers its file format, its checks and its JSON:
-  [amazon](amazon/) · [dunnes](dunnes/) · [walmart](walmart/) · [uniqlo](uniqlo/) · [quince](quince/) · [dockers](dockers/) · [kiabi](kiabi/) · [next](next/)
+  [amazon](amazon/) · [dunnes](dunnes/) · [walmart](walmart/) · [uniqlo](uniqlo/) · [quince](quince/) · [dockers](dockers/) · [kiabi](kiabi/) · [next](next/) · [academy](academy/) · [kontoor](kontoor/)
